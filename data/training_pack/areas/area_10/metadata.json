@@ -1,0 +1,27 @@
+{
+  "name": "\u957f\u6c5f\u6c34\u57df 119.88\u00b0E",
+  "split": "train",
+  "bbox_wgs84": [
+    119.75702220000001,
+    31.892422199999995,
+    120.00813609999997,
+    32.11229720000001
+  ],
+  "enc_records": 0,
+  "enc_hash": "sha256:653e007bdb074b9aaecd9a342350d327ea55b247998c599609294b67b6bebf3c",
+  "enc_cache_features": 431,
+  "enc_cache_hash": "sha256:f8e3c82313ee069ce09802e177e4700c37bfe3faf4203f97a17293d98a805147",
+  "ais_records": 529863,
+  "unique_ships": 3780,
+  "time_range_ms": [
+    1764518418655,
+    1766640390803
+  ],
+  "time_buckets": 4829,
+  "trajectories_hash": "sha256:19f8a69044716c420e4c05a3fd133902e526cc876e7fd1542d6ae384f5fa4577",
+  "ships_hash": "sha256:b014b95eaa912798685a0d0cc22d526cda81188e6c4aba6155771806fda3f877",
+  "time_index_hash": "sha256:65c48f40c905fb207eb68cd63258dd860d353f3837c44b1a218e36ff245a7b4f",
+  "raw_records": 562066,
+  "records_removed": 30921,
+  "records_smoothed": 528265
+}

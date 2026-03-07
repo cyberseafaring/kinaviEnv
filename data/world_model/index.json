@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0.0",
+  "datasets": [
+    {
+      "dataset_name": "realenc_realais_wm",
+      "dataset_version": "v20260305_full10_r1",
+      "path": "realenc_realais_wm_v20260305_full10_r1",
+      "created_at": "2026-03-05T08:38:55+00:00",
+      "transitions": 19628,
+      "areas": [
+        "area_03",
+        "area_04",
+        "area_07",
+        "area_09",
+        "area_10",
+        "area_11",
+        "area_12",
+        "area_14",
+        "area_15",
+        "area_16"
+      ],
+      "sha256": "9adda01c96f1849f86025ccf485a1effd478d72a651ec988a34df4e49815fb2d"
+    }
+  ]
+}

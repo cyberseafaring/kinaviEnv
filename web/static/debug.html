@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebSocket Debug - waterway-v0</title>
+    <style>
+        body {
+            font-family: monospace;
+            padding: 20px;
+            background: #1a1a2e;
+            color: #eee;
+        }
+        h1 { color: #00d9ff; }
+        .message {
+            background: #16213e;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        pre { white-space: pre-wrap; }
+        .status { padding: 10px; background: #0a0a1a; margin: 10px 0; }
+        button {
+            padding: 10px 20px;
+            background: #00ff88;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>WebSocket Payload Debugger - waterway-v0</h1>
+
+    <div class="status">
+        <div>Status: <span id="status">Disconnected</span></div>
+        <div>Messages Received: <span id="count">0</span></div>
+    </div>
+
+    <button onclick="connect()">Connect</button>
+    <button onclick="startTraining()">Start Training (waterway-v0)</button>
+    <button onclick="stopTraining()">Stop</button>
+    <button onclick="clearMessages()">Clear</button>
+
+    <div id="messages"></div>
+
+    <script>
+        let ws = null;
+        let messageCount = 0;
+        const API_BASE = 'http://localhost:8000';
+
+        function connect() {
+            ws = new WebSocket('ws://localhost:8000/ws');
+
+            ws.onopen = () => {
+                document.getElementById('status').textContent = 'Connected';
+                addMessage('info', 'WebSocket connected');
+            };
+
+            ws.onclose = () => {
+                document.getElementById('status').textContent = 'Disconnected';
+                addMessage('warning', 'WebSocket disconnected');
+            };
+
+            ws.onerror = (error) => {
+                addMessage('error', 'WebSocket error: ' + error);
+            };
+
+            ws.onmessage = (event) => {
+                messageCount++;
+                document.getElementById('count').textContent = messageCount;
+
+                try {
+                    const data = JSON.parse(event.data);
+
+                    // Log summary
+                    let summary = `Type: ${data.type}`;
+                    if (data.type === 'state' && data.payload) {
+                        const p = data.payload;
+                        summary += `\\n  Ego: [${p.ego.position[0].toFixed(1)}, ${p.ego.position[1].toFixed(1)}]`;
+                        summary += `\\n  Targets: ${p.targets ? p.targets.length : 0}`;
+                        summary += `\\n  Boundary: ${p.boundary ? p.boundary.type : 'none'}`;
+                        if (p.boundary && p.boundary.vertices) {
+                            summary += ` (${p.boundary.vertices.length} vertices)`;
+                        }
+                    }
+
+                    addMessage('state', summary, data);
+                } catch (e) {
+                    addMessage('error', 'Parse error: ' + e, event.data);
+                }
+            };
+        }
+
+        function addMessage(type, text, fullData = null) {
+            const div = document.createElement('div');
+            div.className = 'message';
+            div.innerHTML = `<strong>[${new Date().toLocaleTimeString()}] ${type}:</strong><br>${text}`;
+
+            if (fullData) {
+                const pre = document.createElement('pre');
+                pre.textContent = JSON.stringify(fullData, null, 2);
+                pre.style.maxHeight = '200px';
+                pre.style.overflow = 'auto';
+                pre.style.fontSize = '10px';
+                div.appendChild(pre);
+            }
+
+            const container = document.getElementById('messages');
+            container.insertBefore(div, container.firstChild);
+
+            // Keep only last 10 messages
+            while (container.children.length > 10) {
+                container.removeChild(container.lastChild);
+            }
+        }
+
+        async function startTraining() {
+            try {
+                const response = await fetch(`${API_BASE}/api/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        env_id: 'waterway-v0',
+                        mode: 'random',
+                        max_steps: 100,
+                        seed: 42,
+                        step_delay: 0.1
+                    })
+                });
+                const data = await response.json();
+                addMessage('api', `Start training: ${JSON.stringify(data)}`);
+            } catch (e) {
+                addMessage('error', 'Failed to start: ' + e);
+            }
+        }
+
+        async function stopTraining() {
+            try {
+                const response = await fetch(`${API_BASE}/api/stop`, {
+                    method: 'POST'
+                });
+                const data = await response.json();
+                addMessage('api', `Stop training: ${JSON.stringify(data)}`);
+            } catch (e) {
+                addMessage('error', 'Failed to stop: ' + e);
+            }
+        }
+
+        function clearMessages() {
+            document.getElementById('messages').innerHTML = '';
+            messageCount = 0;
+            document.getElementById('count').textContent = '0';
+        }
+
+        // Auto-connect on load
+        window.onload = connect;
+    </script>
+</body>
+</html>

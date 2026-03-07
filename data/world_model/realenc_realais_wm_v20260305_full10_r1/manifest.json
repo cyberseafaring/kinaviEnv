@@ -1,0 +1,42 @@
+{
+  "type": "world_model_dataset",
+  "schema_version": "1.0.0",
+  "dataset_name": "realenc_realais_wm",
+  "dataset_version": "v20260305_full10_r1",
+  "created_at": "2026-03-05T08:38:55+00:00",
+  "backend": "local",
+  "areas": [
+    "area_03",
+    "area_04",
+    "area_07",
+    "area_09",
+    "area_10",
+    "area_11",
+    "area_12",
+    "area_14",
+    "area_15",
+    "area_16"
+  ],
+  "episodes_per_area": 8,
+  "max_steps_per_episode": 400,
+  "seed_base": 20260305,
+  "episodes_generated": 80,
+  "transitions": 19628,
+  "observation_dim": 91,
+  "action_dim_max": 2,
+  "fields": [
+    "obs",
+    "action",
+    "reward",
+    "next_obs",
+    "done",
+    "area_id",
+    "encounter_tag"
+  ],
+  "files": {
+    "transitions.parquet": {
+      "sha256": "9adda01c96f1849f86025ccf485a1effd478d72a651ec988a34df4e49815fb2d",
+      "size_bytes": 8820062
+    }
+  }
+}

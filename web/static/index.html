@@ -1,0 +1,1988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Waterway-Env Training Visualization</title>
+    <!-- MapLibre GL JS -->
+    <link href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css" rel="stylesheet" />
+    <script src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
+    <style>
+        :root {
+            --hud-cyan: #66e3ff;
+            --hud-green: #54f2b3;
+            --hud-amber: #ffce73;
+            --hud-red: #ff6f6f;
+            --hud-bg: rgba(8, 16, 28, 0.58);
+            --hud-border: rgba(102, 227, 255, 0.28);
+        }
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: "Avenir Next Condensed", "DIN Alternate", "Bahnschrift", "Noto Sans SC", sans-serif;
+            background: radial-gradient(circle at 20% 10%, #263b57 0%, #111a2b 42%, #0a0f18 100%);
+            color: #eee;
+            min-height: 100vh;
+        }
+        .container {
+            display: grid;
+            grid-template-columns: 1fr 300px;
+            grid-template-rows: auto 1fr auto;
+            height: 100vh;
+            gap: 10px;
+            padding: 10px;
+        }
+        header {
+            grid-column: 1 / -1;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 20px;
+            background: #16213e;
+            border-radius: 8px;
+        }
+        header h1 {
+            font-size: 1.5rem;
+            color: #00d9ff;
+        }
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .status-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #666;
+        }
+        .status-dot.idle { background: #666; }
+        .status-dot.running { background: #00ff88; animation: pulse 1s infinite; }
+        .status-dot.paused { background: #ffaa00; }
+        .status-dot.completed { background: #00d9ff; }
+        .status-dot.error { background: #ff4444; }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        .main-view {
+            background: #16213e;
+            border-radius: 8px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+        }
+        .canvas-container {
+            flex: 1;
+            position: relative;
+            min-height: 400px;
+            overflow: hidden;
+        }
+        .canvas-container::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            background:
+                radial-gradient(circle at 50% 65%, transparent 42%, rgba(0, 0, 0, 0.28) 70%, rgba(0, 0, 0, 0.58) 100%);
+            z-index: 20;
+        }
+        .canvas-container.three-active::after {
+            background:
+                radial-gradient(circle at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.15) 80%, rgba(0, 0, 0, 0.35) 100%);
+        }
+        #mapContainer {
+            width: 100%;
+            height: 100%;
+            background: #0a0a1a;
+            border-radius: 14px;
+            position: relative;
+            border: 1px solid rgba(130, 180, 230, 0.25);
+            box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.55), 0 25px 45px rgba(0, 0, 0, 0.35);
+        }
+        /* Compass rose indicator */
+        .compass-indicator {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 60px;
+            height: 60px;
+            background: rgba(22, 33, 62, 0.9);
+            border-radius: 50%;
+            border: 2px solid #00d9ff;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .compass-arrow {
+            font-size: 24px;
+            color: #00d9ff;
+            transition: transform 0.3s ease;
+        }
+        .view-mode-toggle {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 1100;
+            display: flex;
+            gap: 4px;
+        }
+        .view-mode-btn {
+            padding: 6px 12px;
+            background: rgba(22, 33, 62, 0.9);
+            border: 1px solid #00d9ff;
+            color: #00d9ff;
+            cursor: pointer;
+            font-size: 0.75rem;
+        }
+        .view-mode-btn.active {
+            background: #00d9ff;
+            color: #000;
+        }
+        .view-mode-btn:first-child {
+            border-radius: 4px 0 0 4px;
+        }
+        .view-mode-btn:last-child {
+            border-radius: 0 4px 4px 0;
+        }
+        .sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .panel {
+            background: #16213e;
+            border-radius: 8px;
+            padding: 15px;
+        }
+        .panel h3 {
+            font-size: 0.9rem;
+            color: #00d9ff;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        button {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.85rem;
+            font-weight: 500;
+            transition: all 0.2s;
+        }
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .btn-start {
+            background: #00ff88;
+            color: #000;
+        }
+        .btn-start:hover:not(:disabled) {
+            background: #00cc6a;
+        }
+        .btn-stop {
+            background: #ff4444;
+            color: #fff;
+        }
+        .btn-stop:hover:not(:disabled) {
+            background: #cc3333;
+        }
+        .btn-pause {
+            background: #ffaa00;
+            color: #000;
+        }
+        .btn-pause:hover:not(:disabled) {
+            background: #cc8800;
+        }
+        .btn-resume {
+            background: #00d9ff;
+            color: #000;
+        }
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        .metric {
+            background: #0a0a1a;
+            padding: 10px;
+            border-radius: 4px;
+        }
+        .metric-label {
+            font-size: 0.75rem;
+            color: #888;
+            margin-bottom: 4px;
+        }
+        .metric-value {
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: #00d9ff;
+        }
+        .config-form {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .form-group label {
+            font-size: 0.75rem;
+            color: #888;
+        }
+        .form-group input, .form-group select {
+            padding: 8px;
+            border: 1px solid #333;
+            border-radius: 4px;
+            background: #0a0a1a;
+            color: #eee;
+            font-size: 0.85rem;
+        }
+        .log-container {
+            max-height: 150px;
+            overflow-y: auto;
+            background: #0a0a1a;
+            border-radius: 4px;
+            padding: 10px;
+            font-family: monospace;
+            font-size: 0.75rem;
+        }
+        .log-entry {
+            margin-bottom: 4px;
+            padding: 2px 0;
+            border-bottom: 1px solid #222;
+        }
+        .log-entry.info { color: #00d9ff; }
+        .log-entry.success { color: #00ff88; }
+        .log-entry.warning { color: #ffaa00; }
+        .log-entry.error { color: #ff4444; }
+        footer {
+            grid-column: 1 / -1;
+            text-align: center;
+            padding: 10px;
+            color: #666;
+            font-size: 0.8rem;
+        }
+        .ship {
+            position: absolute;
+            transform-origin: center center;
+        }
+        .ego-ship {
+            fill: #00ff88;
+            stroke: #00cc6a;
+            stroke-width: 2;
+        }
+        .target-ship {
+            fill: #ff4444;
+            stroke: #cc3333;
+            stroke-width: 1.5;
+        }
+        .goal-marker {
+            fill: none;
+            stroke: #00d9ff;
+            stroke-width: 2;
+            stroke-dasharray: 5, 5;
+        }
+        .trajectory {
+            fill: none;
+            stroke: #00ff88;
+            stroke-width: 1.5;
+            opacity: 0.6;
+        }
+        .boundary {
+            fill: none;
+            stroke: #444;
+            stroke-width: 2;
+        }
+        .connection-status {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 0.8rem;
+        }
+        .ws-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #ff4444;
+        }
+        .ws-dot.connected {
+            background: #00ff88;
+        }
+        .action-display {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .action-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px;
+            background: #0a0a1a;
+            border-radius: 4px;
+        }
+        .action-label {
+            font-size: 0.85rem;
+            color: #888;
+        }
+        .action-value {
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: #00d9ff;
+        }
+        .action-value.port { color: #ff4444; }
+        .action-value.starboard { color: #00ff88; }
+        .action-value.ahead { color: #00ff88; }
+        .action-value.astern { color: #ff4444; }
+        .action-raw {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.75rem;
+            padding: 5px 10px;
+            background: #0a0a1a;
+            border-radius: 4px;
+        }
+        .action-raw-value {
+            color: #666;
+            font-family: monospace;
+        }
+        .stats-container {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .stats-summary {
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .stat-item {
+            flex: 1;
+            text-align: center;
+            padding: 8px;
+            background: #0a0a1a;
+            border-radius: 4px;
+        }
+        .stat-label {
+            font-size: 0.65rem;
+            color: #666;
+            display: block;
+        }
+        .stat-value {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: #00d9ff;
+        }
+        .stats-history {
+            max-height: 80px;
+            overflow-y: auto;
+            font-size: 0.7rem;
+            font-family: monospace;
+            background: #0a0a1a;
+            border-radius: 4px;
+            padding: 5px;
+        }
+        .stats-history-item {
+            padding: 2px 4px;
+            border-bottom: 1px solid #222;
+            display: flex;
+            justify-content: space-between;
+        }
+        .stats-history-item.success { color: #00ff88; }
+        .stats-history-item.fail { color: #ff4444; }
+        .verify-results {
+            background: #0a0a1a;
+            border-radius: 4px;
+            padding: 10px;
+            font-size: 0.8rem;
+        }
+        .verify-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 5px 0;
+            border-bottom: 1px solid #222;
+        }
+        .verify-item:last-child {
+            border-bottom: none;
+        }
+        .verify-status {
+            font-weight: 600;
+        }
+        .verify-status.pass { color: #00ff88; }
+        .verify-status.fail { color: #ff4444; }
+        .verify-message {
+            font-size: 0.7rem;
+            color: #888;
+            margin-top: 2px;
+        }
+        .btn-verify:hover {
+            background: #8e44ad !important;
+        }
+        .btn-record {
+            transition: all 0.2s;
+        }
+        .btn-record.recording {
+            background: #c0392b !important;
+            animation: recordPulse 1s infinite;
+        }
+        @keyframes recordPulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+        .btn-replay {
+            padding: 8px 12px;
+            background: #34495e;
+            border: none;
+            border-radius: 4px;
+            color: #fff;
+            cursor: pointer;
+            font-size: 1rem;
+            transition: background 0.2s;
+        }
+        .btn-replay:hover {
+            background: #4a6278;
+        }
+        .btn-replay:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        #replayProgress {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 6px;
+            background: #0a0a1a;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        #replayProgress::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            background: #00d9ff;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        #replayProgress::-moz-range-thumb {
+            width: 14px;
+            height: 14px;
+            background: #00d9ff;
+            border-radius: 50%;
+            cursor: pointer;
+            border: none;
+        }
+        .hud-layer {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 1050;
+        }
+        .hud-arc {
+            position: absolute;
+            left: 10%;
+            right: 10%;
+            top: 6%;
+            height: 74%;
+            border-radius: 42% 42% 36% 36% / 24% 24% 40% 40%;
+            border: 2px solid rgba(130, 215, 255, 0.22);
+            box-shadow: inset 0 0 40px rgba(110, 200, 255, 0.12);
+        }
+        .hud-top {
+            position: absolute;
+            top: 16px;
+            left: 110px;
+            right: 110px;
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+        }
+        .hud-chip {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            padding: 5px 11px;
+            border-radius: 999px;
+            background: var(--hud-bg);
+            border: 1px solid var(--hud-border);
+            color: #d9f5ff;
+            font-size: 0.75rem;
+            letter-spacing: 0.05em;
+            backdrop-filter: blur(4px);
+        }
+        .hud-chip strong {
+            color: #fff;
+            font-size: 0.9rem;
+            letter-spacing: 0.04em;
+        }
+        .hud-center {
+            position: absolute;
+            top: 18%;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+            min-width: 180px;
+        }
+        .hud-speed-main {
+            font-size: clamp(2.8rem, 6vw, 4rem);
+            color: #f2fcff;
+            line-height: 0.95;
+            text-shadow: 0 0 14px rgba(102, 227, 255, 0.45);
+        }
+        .hud-speed-unit {
+            font-size: 0.95rem;
+            letter-spacing: 0.18em;
+            color: var(--hud-cyan);
+            margin-top: 3px;
+        }
+        .hud-heading-line {
+            margin-top: 9px;
+            color: #b8d3df;
+            font-size: 0.9rem;
+            letter-spacing: 0.15em;
+        }
+        .hud-side-card {
+            position: absolute;
+            top: 25%;
+            width: 220px;
+            background: var(--hud-bg);
+            border: 1px solid var(--hud-border);
+            border-radius: 12px;
+            padding: 10px;
+            backdrop-filter: blur(4px);
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+        }
+        .hud-side-card.left {
+            left: 18px;
+        }
+        .hud-side-card.right {
+            right: 18px;
+        }
+        .hud-card-title {
+            color: #90cce0;
+            font-size: 0.74rem;
+            letter-spacing: 0.09em;
+            margin-bottom: 8px;
+        }
+        .hud-kv {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.86rem;
+            color: #dbe9ef;
+            margin-top: 5px;
+            border-bottom: 1px dashed rgba(150, 180, 205, 0.22);
+            padding-bottom: 4px;
+        }
+        .hud-kv:last-child {
+            border-bottom: none;
+        }
+        .hud-risk {
+            display: inline-block;
+            margin-top: 7px;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            letter-spacing: 0.08em;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #eafff7;
+        }
+        .hud-risk.clear {
+            background: rgba(62, 165, 120, 0.32);
+            border-color: rgba(84, 242, 179, 0.45);
+        }
+        .hud-risk.caution {
+            background: rgba(175, 130, 50, 0.32);
+            border-color: rgba(255, 206, 115, 0.45);
+        }
+        .hud-risk.danger {
+            background: rgba(170, 60, 60, 0.34);
+            border-color: rgba(255, 111, 111, 0.45);
+        }
+        .hud-target-row {
+            display: grid;
+            grid-template-columns: 1fr auto auto;
+            gap: 8px;
+            align-items: center;
+            margin-top: 5px;
+            font-size: 0.8rem;
+            color: #d3e7f4;
+        }
+        .hud-target-row .dist {
+            color: #fff;
+            font-weight: 600;
+        }
+        .hud-target-row .bearing {
+            color: #8dd4f0;
+        }
+        .hud-bottom {
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            bottom: 24px;
+            width: min(90%, 780px);
+            border-radius: 12px;
+            border: 1px solid var(--hud-border);
+            background: linear-gradient(90deg, rgba(8, 16, 28, 0.66), rgba(16, 30, 45, 0.48));
+            padding: 10px 14px;
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            font-size: 0.83rem;
+            color: #c8dcea;
+            backdrop-filter: blur(4px);
+        }
+        .hud-bottom strong {
+            color: #f1f8ff;
+            font-weight: 600;
+        }
+        @media (max-width: 1200px) {
+            .container {
+                grid-template-columns: 1fr;
+                grid-template-rows: auto auto auto auto;
+                height: auto;
+                min-height: 100vh;
+            }
+            .sidebar {
+                grid-row: 3;
+            }
+            .main-view {
+                min-height: 56vh;
+            }
+        }
+        @media (max-width: 860px) {
+            .hud-side-card {
+                width: 170px;
+                top: 30%;
+            }
+            .hud-top {
+                left: 16px;
+                right: 16px;
+                top: 62px;
+                justify-content: space-between;
+            }
+            .hud-chip {
+                font-size: 0.66rem;
+                padding: 4px 8px;
+            }
+            .hud-bottom {
+                font-size: 0.74rem;
+                padding: 8px 9px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Waterway-Env Training Visualization</h1>
+            <div class="status-indicator">
+                <div class="connection-status">
+                    <div class="ws-dot" id="wsStatus"></div>
+                    <span id="wsText">Disconnected</span>
+                </div>
+                <div class="status-dot" id="statusDot"></div>
+                <span id="statusText">Idle</span>
+            </div>
+        </header>
+
+        <div class="main-view">
+            <div class="canvas-container">
+                <div id="mapContainer">
+                    <div class="hud-layer" id="cockpitHud">
+                        <div class="hud-arc"></div>
+                        <div class="hud-top">
+                            <div class="hud-chip">LOCAL <strong id="hudTime">--:--:--</strong></div>
+                            <div class="hud-chip">VIEW <strong id="hudViewMode">HEADING-UP</strong></div>
+                            <div class="hud-chip">TARGETS <strong id="hudTargetCount">0</strong></div>
+                        </div>
+                        <div class="hud-center">
+                            <div class="hud-speed-main" id="hudSpeedMain">0.0</div>
+                            <div class="hud-speed-unit">KNOTS</div>
+                            <div class="hud-heading-line">HDG <strong id="hudHeadingMain">000</strong>°</div>
+                        </div>
+                        <div class="hud-side-card left">
+                            <div class="hud-card-title">NAV STATUS</div>
+                            <div class="hud-kv"><span>Goal</span><strong id="hudGoalDistance">-</strong></div>
+                            <div class="hud-kv"><span>Min Sep</span><strong id="hudMinSep">-</strong></div>
+                            <div class="hud-kv"><span>Episode / Step</span><strong id="hudEpisodeStep">0 / 0</strong></div>
+                            <span class="hud-risk clear" id="hudRiskBadge">CLEAR</span>
+                        </div>
+                        <div class="hud-side-card right">
+                            <div class="hud-card-title">NEAREST TARGETS</div>
+                            <div id="hudNearestList">
+                                <div class="hud-target-row"><span>No active targets</span><span class="dist">-</span><span class="bearing">-</span></div>
+                            </div>
+                        </div>
+                        <div class="hud-bottom">
+                            <div>ACTION <strong id="hudActionSummary">Standby</strong></div>
+                            <div>REWARD <strong id="hudReward">0.00</strong></div>
+                            <div>GUIDE <strong id="hudGuideStatus">STRAIGHT</strong></div>
+                            <div>MODE <strong id="hudRunMode">IDLE</strong></div>
+                        </div>
+                    </div>
+                    <div class="view-mode-toggle">
+                        <button class="view-mode-btn active" id="btnHeadingUp" onclick="setViewMode('heading-up')">Heading-Up</button>
+                        <button class="view-mode-btn" id="btnNorthUp" onclick="setViewMode('north-up')">North-Up</button>
+                        <button class="view-mode-btn" id="btnChannelUp" onclick="setViewMode('channel-up')">Channel-Up</button>
+                        <button class="view-mode-btn active" id="btnPitch" onclick="togglePitch()" style="margin-left: 8px;">3D</button>
+                        <button class="view-mode-btn active" id="btnFollow" onclick="toggleFollow()" style="margin-left: 4px;">Follow</button>
+                        <button class="view-mode-btn active" id="btnENC" onclick="toggleENCLayers()" style="margin-left: 8px;">ENC</button>
+                        <button class="view-mode-btn" id="btnDebug" onclick="toggleDebugOverlay()" style="margin-left: 4px;">Debug</button>
+                        <button class="view-mode-btn" id="btn3DView" onclick="toggle3DView()" style="margin-left: 8px;">3D View</button>
+                    </div>
+                    <div class="compass-indicator">
+                        <span class="compass-arrow" id="compassArrow">N</span>
+                    </div>
+                    <div id="debugOverlay" style="display:none;position:absolute;top:50px;left:10px;background:rgba(0,0,0,0.8);color:#0f0;font-family:monospace;font-size:11px;padding:8px;border-radius:4px;z-index:1000;min-width:200px;">
+                        <div style="color:#0ff;font-weight:bold;margin-bottom:4px;">Debug Overlay</div>
+                        <div id="debugHeading">heading: -</div>
+                        <div id="debugVelocity">velocity: -</div>
+                        <div id="debugSpeed">speed: -</div>
+                        <div id="debugPosition">position: -</div>
+                        <div id="debugWgs84">wgs84: -</div>
+                        <div id="debugBearing">bearing: -</div>
+                        <div id="debugFps" style="margin-top:4px;color:#888;">fps: -</div>
+                        <div id="debugTargets" style="color:#888;">targets: -</div>
+                        <div id="debugVectorCheck" style="margin-top:4px;color:#ff0;">vector check: -</div>
+                    </div>
+                    <div id="map" style="width:100%;height:100%;"></div>
+                    <div id="threeContainer" style="width:100%;height:100%;display:none;position:absolute;top:0;left:0;"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="sidebar">
+            <div class="panel">
+                <h3>Controls</h3>
+                <div class="controls">
+                    <button class="btn-start" id="btnStart" onclick="startTraining()">Start</button>
+                    <button class="btn-pause" id="btnPause" onclick="pauseTraining()" disabled>Pause</button>
+                    <button class="btn-resume" id="btnResume" onclick="resumeTraining()" disabled>Resume</button>
+                    <button class="btn-stop" id="btnStop" onclick="stopTraining()" disabled>Stop</button>
+                </div>
+                <div class="controls" style="margin-top: 8px;">
+                    <button class="btn-record" id="btnRecord" onclick="toggleRecording()" style="background:#e74c3c;color:#fff;">Record</button>
+                    <button class="btn-verify" id="btnVerify" onclick="verifyFeatures()" style="background:#9b59b6;color:#fff;">Verify</button>
+                    <button class="btn-report" id="btnReport" onclick="generateReport()" style="background:#27ae60;color:#fff;">Report</button>
+                </div>
+                <div id="recordingStatus" style="display:none;margin-top:8px;padding:8px;background:#0a0a1a;border-radius:4px;font-size:0.8rem;">
+                    <span id="recordingIndicator" style="color:#e74c3c;">● REC</span>
+                    <span id="recordingFrames" style="margin-left:8px;color:#888;">0 frames</span>
+                </div>
+                <div id="verifyResults" class="verify-results" style="display:none;margin-top:10px;"></div>
+            </div>
+
+            <div class="panel" id="replayPanel">
+                <h3>Replay</h3>
+                <div class="replay-controls">
+                    <div class="form-group">
+                        <label>Recording</label>
+                        <select id="replaySelect" onchange="selectRecording()">
+                            <option value="">-- Select Recording --</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin-top:4px;">
+                        <input type="file" id="replayFile" accept=".ndjson" style="display:none;" onchange="loadReplayFile(event)">
+                        <button onclick="document.getElementById('replayFile').click()" style="background:#34495e;color:#fff;width:100%;">Load File...</button>
+                    </div>
+                    <div id="replayControlsContainer" style="display:none;margin-top:12px;">
+                        <div class="replay-transport" style="display:flex;gap:4px;justify-content:center;margin-bottom:8px;">
+                            <button class="btn-replay" id="btnReplayPrev" onclick="replayStepBackward()" title="Previous Frame">⏮</button>
+                            <button class="btn-replay" id="btnReplayPlay" onclick="replayTogglePlay()" title="Play/Pause">▶</button>
+                            <button class="btn-replay" id="btnReplayNext" onclick="replayStepForward()" title="Next Frame">⏭</button>
+                        </div>
+                        <div class="replay-progress" style="margin-bottom:8px;">
+                            <input type="range" id="replayProgress" min="0" max="100" value="0" style="width:100%;" oninput="replaySeek(this.value)">
+                        </div>
+                        <div class="replay-info" style="display:flex;justify-content:space-between;font-size:0.75rem;color:#888;margin-bottom:8px;">
+                            <span id="replayTime">0:00 / 0:00</span>
+                            <span id="replayFrame">0 / 0</span>
+                        </div>
+                        <div class="form-group">
+                            <label>Speed</label>
+                            <select id="replaySpeed" onchange="setReplaySpeed(this.value)">
+                                <option value="0.25">0.25x</option>
+                                <option value="0.5">0.5x</option>
+                                <option value="1" selected>1x</option>
+                                <option value="2">2x</option>
+                                <option value="4">4x</option>
+                            </select>
+                        </div>
+                        <button onclick="closeReplay()" style="background:#e74c3c;color:#fff;width:100%;margin-top:8px;">Close Replay</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h3>Configuration</h3>
+                <div class="config-form">
+                    <div class="form-group">
+                        <label>Environment</label>
+                        <select id="envId">
+                            <option value="waterway-v0">waterway-v0</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Area</label>
+                        <select id="areaId">
+                            <option value="">Auto (随机区域)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Algorithm</label>
+                        <select id="algorithm">
+                            <option value="Random">Random (随机策略)</option>
+                            <option value="PPO">PPO (Proximal Policy Optimization)</option>
+                            <option value="A2C">A2C (Advantage Actor Critic)</option>
+                            <option value="SAC">SAC (Soft Actor Critic)</option>
+                            <option value="TD3">TD3 (Twin Delayed DDPG)</option>
+                            <option value="DQN">DQN (Deep Q-Network)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Mode</label>
+                        <select id="mode">
+                            <option value="random">Random (随机运行)</option>
+                            <option value="train">Train (训练模式)</option>
+                            <option value="eval">Eval (评估模式)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" id="modelSelectGroup" style="display:none;">
+                        <label>Trained Model</label>
+                        <select id="modelSelect">
+                            <option value="">-- Select Model --</option>
+                        </select>
+                        <button class="btn-small" onclick="refreshModels()" style="margin-top:4px;padding:4px 8px;font-size:0.75rem;background:#444;color:#fff;border:none;border-radius:3px;cursor:pointer;">Refresh</button>
+                    </div>
+                    <div class="form-group" id="trainParams" style="display:none;">
+                        <label>Total Timesteps</label>
+                        <input type="number" id="totalTimesteps" value="10000" min="1000" step="1000">
+                    </div>
+                    <div class="form-group" id="trainParams2" style="display:none;">
+                        <label>Learning Rate</label>
+                        <input type="number" id="learningRate" value="0.0003" step="0.0001" min="0.0001" max="0.1">
+                    </div>
+                    <div class="form-group">
+                        <label>Seed</label>
+                        <input type="number" id="seed" value="42" min="0">
+                    </div>
+                    <div class="form-group">
+                        <label>Max Steps</label>
+                        <input type="number" id="maxSteps" value="500" min="1">
+                    </div>
+                    <div class="form-group">
+                        <label>Step Delay (ms)</label>
+                        <input type="number" id="stepDelay" value="50" min="0" max="1000">
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h3>Training Metrics</h3>
+                <div class="metrics-grid">
+                    <div class="metric">
+                        <div class="metric-label">Episode</div>
+                        <div class="metric-value" id="metricEpisode">0</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-label">Step</div>
+                        <div class="metric-value" id="metricStep">0</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-label">Total Reward</div>
+                        <div class="metric-value" id="metricReward">0.00</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-label">Distance to Goal</div>
+                        <div class="metric-value" id="metricDistance">-</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h3>Ego Ship</h3>
+                <div class="metrics-grid">
+                    <div class="metric">
+                        <div class="metric-label">Position</div>
+                        <div class="metric-value" id="egoPosition">-</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-label">Heading</div>
+                        <div class="metric-value" id="egoHeading">-</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-label">Speed</div>
+                        <div class="metric-value" id="egoSpeed">-</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric-label">Targets</div>
+                        <div class="metric-value" id="targetCount">0</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h3>Action Commands</h3>
+                <div class="action-display">
+                    <div class="action-row">
+                        <span class="action-label">Rudder</span>
+                        <span class="action-value" id="rudderCommand">Midships</span>
+                    </div>
+                    <div class="action-row">
+                        <span class="action-label">Engine</span>
+                        <span class="action-value" id="engineCommand">Steady</span>
+                    </div>
+                    <div class="action-raw">
+                        <span class="action-label">Raw</span>
+                        <span class="action-raw-value" id="actionRaw">heading: 0.00 rad/s, accel: 0.00 m/s²</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h3>Episode Statistics</h3>
+                <div class="stats-container" id="statsContainer">
+                    <div class="stats-summary">
+                        <div class="stat-item">
+                            <span class="stat-label">Episodes</span>
+                            <span class="stat-value" id="statEpisodes">0</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Avg Reward</span>
+                            <span class="stat-value" id="statAvgReward">-</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Success Rate</span>
+                            <span class="stat-value" id="statSuccessRate">-</span>
+                        </div>
+                    </div>
+                    <div class="stats-history" id="statsHistory"></div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h3>Log</h3>
+                <div class="log-container" id="logContainer"></div>
+            </div>
+        </div>
+
+        <footer>
+            Waterway-Env DRL Training Environment | WebSocket Real-time Visualization
+        </footer>
+    </div>
+
+    <script src="/static/map_view.js?v=20260208a"></script>
+    <script type="module" src="/static/three_view.js?v=20260208a"></script>
+    <script>
+        // MapLibre map view
+        let mapView = null;
+
+        // WebSocket connection
+        let ws = null;
+        let reconnectInterval = null;
+        const API_BASE = window.location.origin;
+
+        // Visualization state
+        let lastPayload = null;
+
+        // 3D view state
+        let threeView = null;
+        let is3DViewActive = false;
+
+        function toggle3DView() {
+            is3DViewActive = !is3DViewActive;
+            document.getElementById('map').style.display = is3DViewActive ? 'none' : 'block';
+            document.getElementById('threeContainer').style.display = is3DViewActive ? 'block' : 'none';
+            document.getElementById('btn3DView').classList.toggle('active', is3DViewActive);
+            document.querySelector('.canvas-container').classList.toggle('three-active', is3DViewActive);
+            if (is3DViewActive && !threeView && window.WaterwayThreeView) {
+                threeView = new window.WaterwayThreeView('threeContainer');
+            }
+            if (is3DViewActive && threeView && lastPayload) {
+                threeView.update(lastPayload);
+            }
+        }
+
+        function _hudBearingLabel(bearing) {
+            if (!Number.isFinite(bearing)) return '--';
+            if (bearing > 2) return `STBD ${Math.abs(bearing).toFixed(0)}°`;
+            if (bearing < -2) return `PORT ${Math.abs(bearing).toFixed(0)}°`;
+            return 'AHEAD';
+        }
+
+        function updateCockpitHUD(payload) {
+            if (!payload || !payload.ego) return;
+
+            const ego = payload.ego;
+            const heading = (ego.heading_deg_nautical ?? ego.heading_deg ?? 0);
+            const speedKn = (ego.speed || 0) * 1.943844;
+            const targets = Array.isArray(payload.targets) ? payload.targets : [];
+
+            document.getElementById('hudHeadingMain').textContent = heading.toFixed(0).padStart(3, '0');
+            document.getElementById('hudSpeedMain').textContent = speedKn.toFixed(1);
+            document.getElementById('hudTargetCount').textContent = String(targets.length);
+            document.getElementById('hudGoalDistance').textContent =
+                payload.goal && Number.isFinite(payload.goal.distance) ? `${payload.goal.distance.toFixed(0)} m` : '-';
+
+            const ts = payload.timestamp ? new Date((payload.timestamp < 1e12 ? payload.timestamp * 1000 : payload.timestamp)) : new Date();
+            document.getElementById('hudTime').textContent = ts.toLocaleTimeString('en-GB', { hour12: false });
+            document.getElementById('hudViewMode').textContent =
+                mapView && mapView.viewMode ? mapView.viewMode.toUpperCase() : 'HEADING-UP';
+
+            const sorted = targets
+                .filter(t => Number.isFinite(t.distance))
+                .sort((a, b) => a.distance - b.distance);
+            const nearest = sorted[0];
+
+            document.getElementById('hudMinSep').textContent = nearest ? `${nearest.distance.toFixed(0)} m` : '-';
+
+            const nearestList = document.getElementById('hudNearestList');
+            if (sorted.length === 0) {
+                nearestList.innerHTML = '<div class="hud-target-row"><span>No active targets</span><span class="dist">-</span><span class="bearing">-</span></div>';
+            } else {
+                nearestList.innerHTML = sorted.slice(0, 4).map((t, i) => (
+                    `<div class="hud-target-row">` +
+                    `<span>T${i + 1}</span>` +
+                    `<span class="dist">${t.distance.toFixed(0)}m</span>` +
+                    `<span class="bearing">${_hudBearingLabel(t.bearing)}</span>` +
+                    `</div>`
+                )).join('');
+            }
+
+            const riskBadge = document.getElementById('hudRiskBadge');
+            riskBadge.classList.remove('clear', 'caution', 'danger');
+            if (!nearest || nearest.distance >= 500) {
+                riskBadge.textContent = 'CLEAR';
+                riskBadge.classList.add('clear');
+            } else if (nearest.distance >= 220) {
+                riskBadge.textContent = 'CAUTION';
+                riskBadge.classList.add('caution');
+            } else {
+                riskBadge.textContent = 'DANGER';
+                riskBadge.classList.add('danger');
+            }
+
+            const training = payload.training || {};
+            const episode = Number.isFinite(training.episode) ? training.episode : 0;
+            const step = Number.isFinite(training.step) ? training.step : 0;
+            document.getElementById('hudEpisodeStep').textContent = `${episode} / ${step}`;
+            document.getElementById('hudReward').textContent =
+                Number.isFinite(training.total_reward) ? training.total_reward.toFixed(2) : '0.00';
+
+            const action = payload.action;
+            if (action && (action.rudder_command || action.engine_command)) {
+                document.getElementById('hudActionSummary').textContent =
+                    `${action.rudder_command || 'Midships'} | ${action.engine_command || 'Steady'}`;
+            } else {
+                document.getElementById('hudActionSummary').textContent = 'Standby';
+            }
+            const headingRate = action && Number.isFinite(action.heading_rate) ? action.heading_rate : 0;
+            document.getElementById('hudGuideStatus').textContent =
+                Math.abs(headingRate) > 0.003 ? 'TURNING' : 'STRAIGHT';
+        }
+
+        // Episode statistics
+        let episodeHistory = [];
+
+        // Toggle training params visibility based on mode
+        function updateParamsVisibility() {
+            const mode = document.getElementById('mode').value;
+            const algorithm = document.getElementById('algorithm').value;
+            const showTrainParams = (mode === 'train' && algorithm !== 'Random');
+            const showModelSelect = (mode === 'eval' && algorithm !== 'Random');
+
+            document.getElementById('trainParams').style.display = showTrainParams ? 'block' : 'none';
+            document.getElementById('trainParams2').style.display = showTrainParams ? 'block' : 'none';
+            document.getElementById('modelSelectGroup').style.display = showModelSelect ? 'block' : 'none';
+
+            // Refresh models list when showing model selector
+            if (showModelSelect) {
+                refreshModels();
+            }
+        }
+
+        // Fetch and populate available trained models
+        async function refreshModels() {
+            try {
+                const response = await fetch('/api/models');
+                if (!response.ok) throw new Error('Failed to fetch models');
+
+                const data = await response.json();
+                const select = document.getElementById('modelSelect');
+
+                // Clear existing options except the first placeholder
+                while (select.options.length > 1) {
+                    select.remove(1);
+                }
+
+                // Add model options
+                data.models.forEach(model => {
+                    const option = document.createElement('option');
+                    option.value = model.filename;
+                    const sizeMB = (model.size_bytes / (1024 * 1024)).toFixed(1);
+                    option.textContent = `${model.filename} (${model.algorithm}, ${sizeMB}MB)`;
+                    select.appendChild(option);
+                });
+
+                if (data.models.length === 0) {
+                    const option = document.createElement('option');
+                    option.value = '';
+                    option.textContent = 'No models available';
+                    option.disabled = true;
+                    select.appendChild(option);
+                }
+            } catch (e) {
+                console.error('Failed to fetch models:', e);
+                log('Failed to fetch models: ' + e.message, 'error');
+            }
+        }
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            connectWebSocket();
+            fetchStatus();
+            fetchAreas();
+
+            try {
+                mapView = new WaterwayMapView('map');
+                log('MapLibre map ready (Heading-Up mode active)', 'success');
+            } catch (e) {
+                console.error(e);
+                log(`Map init failed: ${e?.message || e}`, 'error');
+            }
+
+            // Add event listeners for mode and algorithm changes
+            document.getElementById('mode').addEventListener('change', updateParamsVisibility);
+            document.getElementById('algorithm').addEventListener('change', updateParamsVisibility);
+
+            // Initial visibility update
+            updateParamsVisibility();
+        });
+
+        function connectWebSocket() {
+            const wsUrl = `ws://${window.location.host}/ws`;
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                updateWsStatus(true);
+                log('WebSocket connected', 'success');
+                if (reconnectInterval) {
+                    clearInterval(reconnectInterval);
+                    reconnectInterval = null;
+                }
+            };
+
+            ws.onclose = () => {
+                updateWsStatus(false);
+                log('WebSocket disconnected', 'warning');
+                // Auto reconnect
+                if (!reconnectInterval) {
+                    reconnectInterval = setInterval(() => {
+                        log('Reconnecting...', 'info');
+                        connectWebSocket();
+                    }, 3000);
+                }
+            };
+
+            ws.onerror = (error) => {
+                log('WebSocket error', 'error');
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    handleMessage(data);
+                } catch (e) {
+                    console.error('Parse error:', e);
+                }
+            };
+        }
+
+        function updateWsStatus(connected) {
+            const dot = document.getElementById('wsStatus');
+            const text = document.getElementById('wsText');
+            if (connected) {
+                dot.classList.add('connected');
+                text.textContent = 'Connected';
+            } else {
+                dot.classList.remove('connected');
+                text.textContent = 'Disconnected';
+            }
+        }
+
+        function handleMessage(data) {
+            switch (data.type) {
+                case 'state':
+                    updateVisualization(data.payload);
+                    updateActionDisplay(data.payload);
+                    break;
+                case 'episode_start':
+                    log(`Episode ${data.episode} started`, 'info');
+                    break;
+                case 'episode_end':
+                    const r = data.result;
+                    log(`Episode ${r.episode} ended: reward=${r.total_reward.toFixed(2)}, steps=${r.steps}`,
+                        r.success ? 'success' : 'warning');
+                    // Track episode result
+                    episodeHistory.push(r);
+                    updateStatistics();
+                    break;
+                case 'error':
+                    log(`Error: ${data.message}`, 'error');
+                    updateStatus('error');
+                    break;
+            }
+        }
+
+        function updateVisualization(payload) {
+            lastPayload = payload;
+
+            // Debug logging
+            console.log('[DEBUG] Updating visualization:', {
+                ego: payload.ego.position,
+                targets: payload.targets.length,
+                boundary: payload.boundary ? `${payload.boundary.type} (${payload.boundary.vertices ? payload.boundary.vertices.length : 0} vertices)` : 'none'
+            });
+
+            // Update metrics
+            if (payload.training) {
+                document.getElementById('metricEpisode').textContent = payload.training.episode;
+                document.getElementById('metricStep').textContent = payload.training.step;
+                document.getElementById('metricReward').textContent = payload.training.total_reward.toFixed(2);
+            }
+            document.getElementById('metricDistance').textContent = payload.goal.distance.toFixed(1) + 'm';
+
+            // Update ego ship info
+            const ego = payload.ego;
+            document.getElementById('egoPosition').textContent =
+                `${ego.position[0].toFixed(0)}, ${ego.position[1].toFixed(0)}`;
+            document.getElementById('egoHeading').textContent = (ego.heading_deg_nautical || ego.heading_deg).toFixed(1) + '°';
+            document.getElementById('egoSpeed').textContent = ego.speed.toFixed(1) + ' m/s';
+            document.getElementById('targetCount').textContent = payload.targets.length;
+
+            // Update MapLibre visualization
+            if (mapView) {
+                mapView.update(payload);
+                updateDebugOverlay(payload);
+            }
+            updateCockpitHUD(payload);
+
+            // Update Three.js 3D view if active
+            if (threeView && is3DViewActive) {
+                threeView.update(payload);
+            }
+        }
+
+        // Legacy SVG renderer removed (MapLibre map is used).
+
+        // View mode toggle
+        function setViewMode(mode) {
+            if (mapView) {
+                mapView.setViewMode(mode);
+            }
+            // Update button states
+            document.getElementById('btnHeadingUp').classList.toggle('active', mode === 'heading-up');
+            document.getElementById('btnNorthUp').classList.toggle('active', mode === 'north-up');
+            document.getElementById('btnChannelUp').classList.toggle('active', mode === 'channel-up');
+            if (lastPayload) updateCockpitHUD(lastPayload);
+            log(`View mode: ${mode}`, 'info');
+        }
+
+        // Pitch toggle (0° top-down vs cockpit perspective)
+        let pitchIs3D = true;
+        function togglePitch() {
+            if (mapView) {
+                mapView.togglePitch();
+                pitchIs3D = mapView.pitch > 20;
+            }
+            document.getElementById('btnPitch').classList.toggle('active', pitchIs3D);
+            log(`Pitch: ${pitchIs3D ? 'cockpit (3D)' : '0° (2D)'}`, 'info');
+        }
+
+        // Follow mode toggle
+        function toggleFollow() {
+            if (mapView) {
+                const newState = !mapView.followMode;
+                mapView.setFollowMode(newState);
+                document.getElementById('btnFollow').classList.toggle('active', newState);
+                log(`Follow mode: ${newState ? 'ON' : 'OFF'}`, 'info');
+            }
+        }
+
+        // Listen for follow mode changes from map (e.g., when user drags)
+        document.addEventListener('followModeChanged', (e) => {
+            document.getElementById('btnFollow').classList.toggle('active', e.detail.enabled);
+        });
+
+        // Debug overlay
+        let debugOverlayEnabled = false;
+        let lastFrameTime = performance.now();
+        let frameCount = 0;
+        let currentFps = 0;
+
+        function toggleDebugOverlay() {
+            debugOverlayEnabled = !debugOverlayEnabled;
+            document.getElementById('debugOverlay').style.display = debugOverlayEnabled ? 'block' : 'none';
+            document.getElementById('btnDebug').classList.toggle('active', debugOverlayEnabled);
+            // Also toggle MapView's internal debug HUD
+            if (mapView) {
+                mapView.setDebugHud(debugOverlayEnabled);
+            }
+        }
+
+        function updateDebugOverlay(payload) {
+            if (!debugOverlayEnabled || !payload) return;
+
+            // Calculate FPS
+            frameCount++;
+            const now = performance.now();
+            if (now - lastFrameTime >= 1000) {
+                currentFps = frameCount;
+                frameCount = 0;
+                lastFrameTime = now;
+            }
+
+            const ego = payload.ego || {};
+            const heading = ego.heading_deg_nautical || 0;
+            const velocity = ego.velocity || [0, 0];
+            const speed = ego.speed || 0;
+            const position = ego.position || [0, 0];
+            const wgs84 = ego.wgs84 || [0, 0];
+
+            document.getElementById('debugHeading').textContent =
+                `heading: ${heading.toFixed(1)}° (nautical)`;
+            document.getElementById('debugVelocity').textContent =
+                `velocity: [${velocity[0].toFixed(2)}, ${velocity[1].toFixed(2)}] m/s`;
+            document.getElementById('debugSpeed').textContent =
+                `speed: ${speed.toFixed(2)} m/s`;
+            document.getElementById('debugPosition').textContent =
+                `position: [${position[0].toFixed(1)}, ${position[1].toFixed(1)}] m`;
+            document.getElementById('debugWgs84').textContent =
+                `wgs84: [${wgs84[0].toFixed(5)}, ${wgs84[1].toFixed(5)}]`;
+
+            // Map bearing (for heading-up mode verification)
+            if (mapView && mapView.map) {
+                const mapBearing = mapView.map.getBearing();
+                document.getElementById('debugBearing').textContent =
+                    `map bearing: ${mapBearing.toFixed(1)}°`;
+            }
+
+            document.getElementById('debugFps').textContent =
+                `fps: ${currentFps} | step: ${payload.step || 0}`;
+            document.getElementById('debugTargets').textContent =
+                `targets: ${(payload.targets || []).length}`;
+
+            // Vector direction check (should always point "up" in screen coords for heading-up mode)
+            // In heading-up mode with nautical convention:
+            // - velocity should be aligned with heading
+            // - ego velocity arrow in screen coords should point upward
+            const vMag = Math.sqrt(velocity[0]**2 + velocity[1]**2);
+            if (vMag > 0.1) {
+                // Calculate velocity direction in nautical degrees
+                const vHeading = Math.atan2(velocity[0], velocity[1]) * 180 / Math.PI;
+                const vHeadingNorm = (vHeading + 360) % 360;
+                const headingDiff = Math.abs(vHeadingNorm - heading);
+                const isAligned = headingDiff < 2 || Math.abs(headingDiff - 360) < 2;
+
+                if (isAligned) {
+                    document.getElementById('debugVectorCheck').style.color = '#0f0';
+                    document.getElementById('debugVectorCheck').textContent =
+                        `vector check: OK (v→${vHeadingNorm.toFixed(1)}° = h${heading.toFixed(1)}°)`;
+                } else {
+                    document.getElementById('debugVectorCheck').style.color = '#f00';
+                    document.getElementById('debugVectorCheck').textContent =
+                        `vector check: MISMATCH (v→${vHeadingNorm.toFixed(1)}° ≠ h${heading.toFixed(1)}°)`;
+                }
+            } else {
+                document.getElementById('debugVectorCheck').style.color = '#888';
+                document.getElementById('debugVectorCheck').textContent =
+                    `vector check: (stationary)`;
+            }
+        }
+
+        // ENC layers toggle
+        let encLayersEnabled = true;
+        function toggleENCLayers() {
+            encLayersEnabled = !encLayersEnabled;
+            if (mapView) {
+                mapView.toggleENCLayers(encLayersEnabled);
+            }
+            document.getElementById('btnENC').classList.toggle('active', encLayersEnabled);
+            log(`ENC layers: ${encLayersEnabled ? 'ON' : 'OFF'}`, 'info');
+        }
+
+        // API functions
+        async function fetchStatus() {
+            try {
+                const response = await fetch(`${API_BASE}/api/status`);
+                const data = await response.json();
+                updateStatus(data.status);
+            } catch (e) {
+                log('Failed to fetch status', 'error');
+            }
+        }
+
+        async function fetchAreas() {
+            try {
+                const response = await fetch(`${API_BASE}/api/scenarios`);
+                const data = await response.json();
+                const select = document.getElementById('areaId');
+                (data.areas || []).forEach(a => {
+                    const option = document.createElement('option');
+                    option.value = a.area_id;
+                    option.textContent = `${a.area_id} - ${a.name || ''} (${a.split || ''})`;
+                    select.appendChild(option);
+                });
+            } catch (e) {
+                log('Failed to fetch areas', 'warning');
+            }
+        }
+
+        async function startTraining() {
+            const areaId = document.getElementById('areaId').value;
+            const algorithm = document.getElementById('algorithm').value;
+            const mode = document.getElementById('mode').value;
+            const modelSelect = document.getElementById('modelSelect');
+            const selectedModel = modelSelect ? modelSelect.value : null;
+
+            const config = {
+                env_id: document.getElementById('envId').value,
+                area_id: areaId || null,
+                algorithm: algorithm,
+                mode: mode,
+                seed: parseInt(document.getElementById('seed').value) || null,
+                max_steps: parseInt(document.getElementById('maxSteps').value),
+                total_timesteps: parseInt(document.getElementById('totalTimesteps').value) || 10000,
+                learning_rate: parseFloat(document.getElementById('learningRate').value) || 0.0003,
+                step_delay: parseInt(document.getElementById('stepDelay').value) / 1000,
+                render_interval: 1,
+                model_path: (mode === 'eval' && selectedModel) ? selectedModel : null
+            };
+
+            // Reset episode history when starting new training
+            episodeHistory = [];
+            updateStatistics();
+
+            try {
+                const response = await fetch(`${API_BASE}/api/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(config)
+                });
+                const data = await response.json();
+                if (response.ok) {
+                    updateStatus(data.status);
+                    log(`Training started${areaId ? ' with ' + areaId : ''}`, 'success');
+                } else {
+                    log(`Error: ${data.detail}`, 'error');
+                }
+            } catch (e) {
+                log('Failed to start training', 'error');
+            }
+        }
+
+        async function stopTraining() {
+            try {
+                const response = await fetch(`${API_BASE}/api/stop`, { method: 'POST' });
+                const data = await response.json();
+                updateStatus(data.status);
+                log('Training stopped', 'warning');
+            } catch (e) {
+                log('Failed to stop training', 'error');
+            }
+        }
+
+        async function pauseTraining() {
+            try {
+                const response = await fetch(`${API_BASE}/api/pause`, { method: 'POST' });
+                const data = await response.json();
+                updateStatus(data.status);
+                log('Training paused', 'info');
+            } catch (e) {
+                log('Failed to pause training', 'error');
+            }
+        }
+
+        async function resumeTraining() {
+            try {
+                const response = await fetch(`${API_BASE}/api/resume`, { method: 'POST' });
+                const data = await response.json();
+                updateStatus(data.status);
+                log('Training resumed', 'success');
+            } catch (e) {
+                log('Failed to resume training', 'error');
+            }
+        }
+
+        function updateStatus(status) {
+            const dot = document.getElementById('statusDot');
+            const text = document.getElementById('statusText');
+
+            dot.className = 'status-dot ' + status;
+            text.textContent = status.charAt(0).toUpperCase() + status.slice(1);
+
+            // Update button states
+            const isIdle = status === 'idle';
+            const isRunning = status === 'running';
+            const isPaused = status === 'paused';
+
+            document.getElementById('btnStart').disabled = !isIdle;
+            document.getElementById('btnStop').disabled = isIdle;
+            document.getElementById('btnPause').disabled = !isRunning;
+            document.getElementById('btnResume').disabled = !isPaused;
+            document.getElementById('hudRunMode').textContent = status.toUpperCase();
+        }
+
+        function log(message, type = 'info') {
+            const container = document.getElementById('logContainer');
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            const time = new Date().toLocaleTimeString();
+            entry.textContent = `[${time}] ${message}`;
+            container.appendChild(entry);
+            container.scrollTop = container.scrollHeight;
+
+            // Limit log entries
+            while (container.children.length > 50) {
+                container.removeChild(container.firstChild);
+            }
+        }
+
+        function updateActionDisplay(payload) {
+            if (!payload.action) return;
+
+            const action = payload.action;
+            const rudderEl = document.getElementById('rudderCommand');
+            const engineEl = document.getElementById('engineCommand');
+            const rawEl = document.getElementById('actionRaw');
+
+            // Update rudder command with color coding
+            rudderEl.textContent = action.rudder_command;
+            rudderEl.className = 'action-value';
+            if (action.rudder_command.includes('Port')) {
+                rudderEl.classList.add('port');
+            } else if (action.rudder_command.includes('Starboard')) {
+                rudderEl.classList.add('starboard');
+            }
+
+            // Update engine command with color coding
+            engineEl.textContent = action.engine_command;
+            engineEl.className = 'action-value';
+            if (action.engine_command.includes('Ahead')) {
+                engineEl.classList.add('ahead');
+            } else if (action.engine_command.includes('Astern')) {
+                engineEl.classList.add('astern');
+            }
+
+            // Update raw values
+            rawEl.textContent = `heading: ${action.heading_rate.toFixed(3)} rad/s, accel: ${action.acceleration.toFixed(2)} m/s²`;
+        }
+
+        function updateStatistics() {
+            const episodesEl = document.getElementById('statEpisodes');
+            const avgRewardEl = document.getElementById('statAvgReward');
+            const successRateEl = document.getElementById('statSuccessRate');
+            const historyEl = document.getElementById('statsHistory');
+
+            episodesEl.textContent = episodeHistory.length;
+
+            if (episodeHistory.length > 0) {
+                // Calculate average reward
+                const totalReward = episodeHistory.reduce((sum, ep) => sum + ep.total_reward, 0);
+                const avgReward = totalReward / episodeHistory.length;
+                avgRewardEl.textContent = avgReward.toFixed(2);
+
+                // Calculate success rate
+                const successCount = episodeHistory.filter(ep => ep.success).length;
+                const successRate = (successCount / episodeHistory.length * 100).toFixed(1);
+                successRateEl.textContent = `${successRate}%`;
+
+                // Update history display (last 10 episodes, most recent first)
+                historyEl.innerHTML = '';
+                const recentEpisodes = episodeHistory.slice(-10).reverse();
+                recentEpisodes.forEach(ep => {
+                    const item = document.createElement('div');
+                    item.className = `stats-history-item ${ep.success ? 'success' : 'fail'}`;
+                    item.innerHTML = `<span>Ep ${ep.episode}</span><span>${ep.total_reward.toFixed(1)} (${ep.steps} steps)</span>`;
+                    historyEl.appendChild(item);
+                });
+            } else {
+                avgRewardEl.textContent = '-';
+                successRateEl.textContent = '-';
+                historyEl.innerHTML = '<div style="color:#666;text-align:center;">No episodes yet</div>';
+            }
+        }
+
+        // Generate training report
+        async function generateReport() {
+            const btn = document.getElementById('btnReport');
+            btn.disabled = true;
+            btn.textContent = 'Generating...';
+
+            try {
+                const response = await fetch(`${API_BASE}/api/reports/generate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                const data = await response.json();
+
+                if (response.ok) {
+                    log(`Report generated: ${data.filename}`, 'success');
+
+                    // Show summary
+                    const report = data.report;
+                    const stats = report.statistics;
+                    log(`Episodes: ${report.total_episodes}, Success Rate: ${(report.success_rate * 100).toFixed(1)}%`, 'info');
+                    log(`Reward: ${stats.reward.mean.toFixed(2)} ± ${stats.reward.std.toFixed(2)}`, 'info');
+
+                    // Offer download
+                    const downloadLink = document.createElement('a');
+                    downloadLink.href = `${API_BASE}/api/reports/${data.filename}`;
+                    downloadLink.download = data.filename;
+                    downloadLink.click();
+                } else {
+                    log(`Report generation failed: ${data.detail}`, 'error');
+                }
+            } catch (e) {
+                log(`Report error: ${e.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Report';
+            }
+        }
+
+        async function verifyFeatures() {
+            const btn = document.getElementById('btnVerify');
+            const resultsEl = document.getElementById('verifyResults');
+
+            btn.disabled = true;
+            btn.textContent = 'Verifying...';
+            resultsEl.style.display = 'block';
+            resultsEl.innerHTML = '<div style="text-align:center;color:#888;">Running tests...</div>';
+
+            try {
+                const response = await fetch(`${API_BASE}/api/verify`);
+                const data = await response.json();
+
+                let html = '';
+                const testLabels = {
+                    'basic_env': 'Basic Environment',
+                    'heading_velocity_semantics': 'Heading/Velocity Semantics',
+                    'projection_wgs84': 'Projection & WGS84',
+                    'vessel_types': 'Vessel Types',
+                    'db_schemas': 'Database Schemas',
+                    'web_server': 'Web Server'
+                };
+
+                for (const [key, result] of Object.entries(data.results)) {
+                    const status = result.passed ? 'pass' : 'fail';
+                    const icon = result.passed ? '\u2713' : '\u2717';
+                    html += `
+                        <div class="verify-item">
+                            <div>
+                                <div>${testLabels[key] || key}</div>
+                                <div class="verify-message">${result.message}</div>
+                            </div>
+                            <span class="verify-status ${status}">${icon}</span>
+                        </div>
+                    `;
+                }
+
+                resultsEl.innerHTML = html;
+                log(data.message, data.success ? 'success' : 'warning');
+
+            } catch (e) {
+                resultsEl.innerHTML = '<div style="color:#ff4444;">Failed to run verification</div>';
+                log('Verification failed', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Verify';
+            }
+        }
+
+        // =====================================================================
+        // Recording Functions
+        // =====================================================================
+
+        let isRecording = false;
+        let recordingPollInterval = null;
+
+        async function toggleRecording() {
+            if (isRecording) {
+                await stopRecording();
+            } else {
+                await startRecording();
+            }
+        }
+
+        async function startRecording() {
+            try {
+                const response = await fetch(`${API_BASE}/api/recording/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({})
+                });
+                const data = await response.json();
+
+                if (response.ok) {
+                    isRecording = true;
+                    updateRecordingUI();
+                    log(`Recording started: ${data.filename}`, 'success');
+
+                    // Poll for recording status
+                    recordingPollInterval = setInterval(pollRecordingStatus, 1000);
+                } else {
+                    log(`Failed to start recording: ${data.detail}`, 'error');
+                }
+            } catch (e) {
+                log(`Recording error: ${e.message}`, 'error');
+            }
+        }
+
+        async function stopRecording() {
+            try {
+                const response = await fetch(`${API_BASE}/api/recording/stop`, {
+                    method: 'POST'
+                });
+                const data = await response.json();
+
+                if (response.ok) {
+                    isRecording = false;
+                    updateRecordingUI();
+                    log(`Recording stopped: ${data.filename} (${data.frame_count} frames, ${data.duration_seconds.toFixed(1)}s)`, 'success');
+
+                    // Stop polling
+                    if (recordingPollInterval) {
+                        clearInterval(recordingPollInterval);
+                        recordingPollInterval = null;
+                    }
+
+                    // Refresh recordings list
+                    fetchRecordings();
+                } else {
+                    log(`Failed to stop recording: ${data.detail}`, 'error');
+                }
+            } catch (e) {
+                log(`Recording error: ${e.message}`, 'error');
+            }
+        }
+
+        async function pollRecordingStatus() {
+            try {
+                const response = await fetch(`${API_BASE}/api/recording/status`);
+                const data = await response.json();
+
+                if (data.is_recording) {
+                    document.getElementById('recordingFrames').textContent = `${data.frame_count} frames`;
+                }
+            } catch (e) {
+                // Ignore polling errors
+            }
+        }
+
+        function updateRecordingUI() {
+            const btn = document.getElementById('btnRecord');
+            const status = document.getElementById('recordingStatus');
+
+            if (isRecording) {
+                btn.textContent = 'Stop Rec';
+                btn.classList.add('recording');
+                status.style.display = 'block';
+            } else {
+                btn.textContent = 'Record';
+                btn.classList.remove('recording');
+                status.style.display = 'none';
+            }
+        }
+
+        // =====================================================================
+        // Replay Functions
+        // =====================================================================
+
+        let replayController = null;
+        let isReplayMode = false;
+
+        // Initialize replay controller when page loads
+        function initReplayController() {
+            if (!mapView) return;
+
+            replayController = new ReplayController(mapView, {
+                onFrameChange: updateReplayUI,
+                onPlayStateChange: (isPlaying) => {
+                    document.getElementById('btnReplayPlay').textContent = isPlaying ? '⏸' : '▶';
+                },
+                onLoadComplete: (info) => {
+                    log(`Replay loaded: ${info.frameCount} frames, ${info.duration.toFixed(1)}s`, 'success');
+                    document.getElementById('replayControlsContainer').style.display = 'block';
+                    isReplayMode = true;
+                    updateReplayUI({
+                        frameIndex: 0,
+                        totalFrames: info.frameCount,
+                        time: 0,
+                        duration: info.duration,
+                        progress: 0
+                    });
+                },
+                onError: (msg) => {
+                    log(`Replay error: ${msg}`, 'error');
+                }
+            });
+        }
+
+        async function fetchRecordings() {
+            try {
+                const response = await fetch(`${API_BASE}/api/recordings`);
+                const data = await response.json();
+
+                const select = document.getElementById('replaySelect');
+                // Clear existing options except first
+                while (select.options.length > 1) {
+                    select.remove(1);
+                }
+
+                // Add recordings
+                (data.recordings || []).forEach(rec => {
+                    const option = document.createElement('option');
+                    option.value = rec.filename;
+                    const date = rec.created_at ? new Date(rec.created_at).toLocaleString() : '';
+                    const area = rec.area_id ? ` [${rec.area_id}]` : '';
+                    option.textContent = `${rec.filename}${area} - ${rec.frame_count} frames`;
+                    select.appendChild(option);
+                });
+            } catch (e) {
+                log('Failed to fetch recordings', 'warning');
+            }
+        }
+
+        async function selectRecording() {
+            const select = document.getElementById('replaySelect');
+            const filename = select.value;
+
+            if (!filename) return;
+
+            if (!replayController) {
+                initReplayController();
+            }
+
+            try {
+                const url = `${API_BASE}/api/recordings/${filename}`;
+                await replayController.loadFromUrl(url);
+            } catch (e) {
+                log(`Failed to load recording: ${e.message}`, 'error');
+            }
+        }
+
+        async function loadReplayFile(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            if (!replayController) {
+                initReplayController();
+            }
+
+            try {
+                await replayController.loadFromFile(file);
+                log(`Loaded file: ${file.name}`, 'success');
+            } catch (e) {
+                log(`Failed to load file: ${e.message}`, 'error');
+            }
+
+            // Clear file input
+            event.target.value = '';
+        }
+
+        function replayTogglePlay() {
+            if (replayController) {
+                replayController.togglePlay();
+            }
+        }
+
+        function replayStepForward() {
+            if (replayController) {
+                replayController.stepForward();
+            }
+        }
+
+        function replayStepBackward() {
+            if (replayController) {
+                replayController.stepBackward();
+            }
+        }
+
+        function replaySeek(value) {
+            if (replayController) {
+                replayController.seekProgress(value / 100);
+            }
+        }
+
+        function setReplaySpeed(speed) {
+            if (replayController) {
+                replayController.setSpeed(parseFloat(speed));
+            }
+        }
+
+        function updateReplayUI(info) {
+            if (!info) return;
+
+            // Update progress slider
+            document.getElementById('replayProgress').value = info.progress * 100;
+
+            // Update time display
+            const formatTime = (s) => {
+                const m = Math.floor(s / 60);
+                const sec = Math.floor(s % 60);
+                return `${m}:${sec.toString().padStart(2, '0')}`;
+            };
+            document.getElementById('replayTime').textContent =
+                `${formatTime(info.time)} / ${formatTime(info.duration)}`;
+
+            // Update frame display
+            document.getElementById('replayFrame').textContent =
+                `${info.frameIndex + 1} / ${info.totalFrames}`;
+
+            // Update metrics from payload if available
+            if (info.payload && info.payload.training) {
+                document.getElementById('metricEpisode').textContent = info.payload.training.episode || '-';
+                document.getElementById('metricStep').textContent = info.payload.training.step || '-';
+                document.getElementById('metricReward').textContent = (info.payload.training.total_reward || 0).toFixed(2);
+            }
+            if (info.payload && info.payload.goal) {
+                document.getElementById('metricDistance').textContent = info.payload.goal.distance.toFixed(1) + 'm';
+            }
+            if (info.payload) {
+                updateCockpitHUD(info.payload);
+            }
+        }
+
+        function closeReplay() {
+            if (replayController) {
+                replayController.clear();
+            }
+            isReplayMode = false;
+            document.getElementById('replayControlsContainer').style.display = 'none';
+            document.getElementById('replaySelect').value = '';
+            log('Replay closed', 'info');
+        }
+
+        // Fetch recordings on page load
+        document.addEventListener('DOMContentLoaded', () => {
+            // Original init code is in the main DOMContentLoaded handler
+            // This adds the recordings fetch
+            setTimeout(fetchRecordings, 500);
+        });
+    </script>
+</body>
+</html>

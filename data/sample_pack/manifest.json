@@ -1,0 +1,237 @@
+{
+  "pack_name": "yangtze_local10_v2",
+  "pack_version": "2.0.0",
+  "schema_version": "2",
+  "pack_type": "local",
+  "created_at": "2026-03-05T07:03:02.926309+00:00",
+  "source_training_pack": "yangtze_training_v1",
+  "config": {
+    "min_sog": 0.1,
+    "time_bucket_sec": 60
+  },
+  "areas": {
+    "area_03": {
+      "name": "\u957f\u6c5f\u6c34\u57df 118.80\u00b0E",
+      "split": "train",
+      "bbox_wgs84": [
+        118.7294444,
+        32.0531305,
+        118.87686380000001,
+        32.277794400000005
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:49c129a42ed815bfa8ebd00fb5d647ef4caf85856ffe0803fec546aab66854fb",
+      "ais_records": 573513,
+      "unique_ships": 4590,
+      "time_range_ms": [
+        1764518418674,
+        1766640390531
+      ],
+      "time_buckets": 6014,
+      "trajectories_hash": "sha256:4a021b64a961c014e5c46a30ed225555a6697da0f1182b84e974986e76cfaa26",
+      "ships_hash": "sha256:1a77739b1ee645965e26b56cfd5bc668fdf0a3dc04b80b0533d1679c119d58e4",
+      "time_index_hash": "sha256:7d165e763ae5ee4fdc1f5d78ad2fde29adc2d3a3e634024b4931520161cf26f8"
+    },
+    "area_04": {
+      "name": "\u957f\u6c5f\u6c34\u57df 118.98\u00b0E",
+      "split": "train",
+      "bbox_wgs84": [
+        118.87685270000001,
+        32.1311555,
+        119.0851055,
+        32.2771083
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:4b6f8e0139d38fcb9b14d4306c8de83a40f5b6330341637681a14ad518379e00",
+      "ais_records": 793053,
+      "unique_ships": 4824,
+      "time_range_ms": [
+        1764518418680,
+        1766640390353
+      ],
+      "time_buckets": 7031,
+      "trajectories_hash": "sha256:6afcb8a6bde0355a4471989ef2e1ffbafdb13b091d283f938014425a44527581",
+      "ships_hash": "sha256:b428703fb1e730fe64a50fb19b714b2f1e9da7020b09e73f09cb795ae97883f6",
+      "time_index_hash": "sha256:ee97a38262efd6e1b9146de1bc4837b05397fdcdbb8cd96da608f07dde133c4e"
+    },
+    "area_07": {
+      "name": "\u957f\u6c5f\u6c34\u57df 119.47\u00b0E",
+      "split": "train",
+      "bbox_wgs84": [
+        119.38527770000002,
+        32.111213799999994,
+        119.55638049999999,
+        32.35179720000001
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:b0a8f463de7cb94dca9a28e8fee84de6372ce09819e0656632a9e7d6dcef4661",
+      "ais_records": 738509,
+      "unique_ships": 5897,
+      "time_range_ms": [
+        1764518418650,
+        1766640390964
+      ],
+      "time_buckets": 6851,
+      "trajectories_hash": "sha256:99344ae6ada77aba5b9720c9c59cc5294b3eec92ea2d9296e160861be69956c4",
+      "ships_hash": "sha256:111d28ec308d972c9664812be745033ee57d788263ebcfdc85bd168075cedc67",
+      "time_index_hash": "sha256:41920142fcae6716925e69e3e812ff160a8f2811d57d3061c7bce4d9206108fe"
+    },
+    "area_09": {
+      "name": "\u957f\u6c5f\u6c34\u57df 119.84\u00b0E",
+      "split": "train",
+      "bbox_wgs84": [
+        119.67998610000001,
+        32.11229720000001,
+        120.0081944,
+        32.3525805
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:6a9acd37e93400710e91bc596428cc22ad707cd8b6faa8b51566c4a7d6220ceb",
+      "ais_records": 1620031,
+      "unique_ships": 8709,
+      "time_range_ms": [
+        1764518418727,
+        1766640390980
+      ],
+      "time_buckets": 10805,
+      "trajectories_hash": "sha256:73aa4a07acc596dcc30173342b955877af86beb3c0069a4470eae8b0616401c6",
+      "ships_hash": "sha256:147479b3fce1b4564c447adcd1738fba53004bbcc45a1763dfc1ad73861b2bda",
+      "time_index_hash": "sha256:0e576396529f08325aec1a0a8caab6459c5e11ad6257bd87d990e97c6c3bb2f9"
+    },
+    "area_10": {
+      "name": "\u957f\u6c5f\u6c34\u57df 119.88\u00b0E",
+      "split": "train",
+      "bbox_wgs84": [
+        119.75702220000001,
+        31.892422199999995,
+        120.00813609999997,
+        32.11229720000001
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:653e007bdb074b9aaecd9a342350d327ea55b247998c599609294b67b6bebf3c",
+      "ais_records": 562066,
+      "unique_ships": 5063,
+      "time_range_ms": [
+        1764518418655,
+        1766640390803
+      ],
+      "time_buckets": 5948,
+      "trajectories_hash": "sha256:b00a7ef011e086d7ebfec0b6be3c25ed98ca75fba0dce7faf3caf0f640b52361",
+      "ships_hash": "sha256:d3d131f692aebf286f525fd0ac454c8fbdd77690df9da47051b3d8ce76579244",
+      "time_index_hash": "sha256:168b75f7b2f85dfae1cb0cc9f345a982e7e6a245520ebdaf64145e304cd4da5e"
+    },
+    "area_11": {
+      "name": "\u957f\u6c5f\u6c34\u57df 120.13\u00b0E",
+      "split": "train",
+      "bbox_wgs84": [
+        120.00813879999998,
+        31.892424999999996,
+        120.2440527,
+        32.07302219999999
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:1ca40c29486256762d5f8ddf55dae21f2221ace578cda87d85d30a01b39fabc4",
+      "ais_records": 693132,
+      "unique_ships": 5828,
+      "time_range_ms": [
+        1764518418783,
+        1766640390850
+      ],
+      "time_buckets": 6781,
+      "trajectories_hash": "sha256:8f58f4765d4dae6520988a7f69d60e51b3265a25dee08fe3168bc0cb9245fea0",
+      "ships_hash": "sha256:f45ac4795c8a790570b958ec33e1010af45c71579595a054f2053dc0e914776b",
+      "time_index_hash": "sha256:5a9ffc6c9eae057f588a2dd92c3678fb28e20b0e586e091976e2faa1bbd42411"
+    },
+    "area_12": {
+      "name": "\u957f\u6c5f\u6c34\u57df 120.40\u00b0E",
+      "split": "train",
+      "bbox_wgs84": [
+        120.2440499,
+        31.91046109999999,
+        120.55107499999998,
+        32.1084055
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:ae653ffc6632736a8bcc163123868aab7fdd8c05795b962cf8c530b889b2c77f",
+      "ais_records": 838793,
+      "unique_ships": 7414,
+      "time_range_ms": [
+        1764518418851,
+        1766640390972
+      ],
+      "time_buckets": 7228,
+      "trajectories_hash": "sha256:bbaf73f744f39a009f6a3fcfa39d0db46326a3dafab50744da9919104979e870",
+      "ships_hash": "sha256:3b0f6ba0cad643392547d8089fc324dadf1fd399e42df71bb79cf5c60b7d1a4b",
+      "time_index_hash": "sha256:07c3e97418a5c595fe7e19734e98e092d5940f089edbd48751af858883074d46"
+    },
+    "area_14": {
+      "name": "\u957f\u6c5f\u6c34\u57df 120.83\u00b0E",
+      "split": "val",
+      "bbox_wgs84": [
+        120.69916370000001,
+        31.943841500000005,
+        120.95263040000002,
+        32.10840259999999
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:d4996ba57cd9d2e058aaca929c80f69fcb38be33297d6dad69b727ae04778dfc",
+      "ais_records": 658380,
+      "unique_ships": 4879,
+      "time_range_ms": [
+        1764518418652,
+        1766640390333
+      ],
+      "time_buckets": 6694,
+      "trajectories_hash": "sha256:231f04f027127ffeb30f22e8ff87bb3b67681bdb5dce6f54b057984f7dc17b0f",
+      "ships_hash": "sha256:ce49fbc2e8ad552a41168608e0fbbd4c599505aaee5834b75059b0cb46f5bca6",
+      "time_index_hash": "sha256:3968ace6558d56668e012897264d638704d81d20370d6e57a67e57a9cef0432c"
+    },
+    "area_15": {
+      "name": "\u957f\u6c5f\u6c34\u57df 120.85\u00b0E",
+      "split": "val",
+      "bbox_wgs84": [
+        120.69917489999997,
+        31.726461100000005,
+        120.99326109999997,
+        31.943863800000003
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:6843daa5f4f4d8245ecb1294fa2aac24599d94eaf84fb8bc59a78d912917f6b5",
+      "ais_records": 560636,
+      "unique_ships": 4929,
+      "time_range_ms": [
+        1764518418665,
+        1766640390392
+      ],
+      "time_buckets": 5877,
+      "trajectories_hash": "sha256:48844ae530200488f838a52b09bf9450ffcdf7163a7164a4df54a4030665066b",
+      "ships_hash": "sha256:7a40de92443b0a0ce440a21a0df24c457c56356ba94d28a7b9808b644f943d2a",
+      "time_index_hash": "sha256:04efd19c082630054cffa90af0b30972511f3aa9bf3b3f84499ceeed0d290241"
+    },
+    "area_16": {
+      "name": "\u957f\u6c5f\u6c34\u57df 121.13\u00b0E",
+      "split": "test",
+      "bbox_wgs84": [
+        120.9931805,
+        31.493708299999994,
+        121.26481660000002,
+        31.906819400000003
+      ],
+      "enc_records": 0,
+      "enc_hash": "sha256:2df1cbe15e4e76a52bdf81eb5c582e73f7cee09069555a01bd6851e2cb81f72a",
+      "ais_records": 1079973,
+      "unique_ships": 5497,
+      "time_range_ms": [
+        1764518418708,
+        1766640390955
+      ],
+      "time_buckets": 8224,
+      "trajectories_hash": "sha256:c1fdbc97cd626176089878428d2eaaa7915caec3254a60d59eb0ee03293725c0",
+      "ships_hash": "sha256:c85497a585ca1ceef546bd001efcf53f8db3e9d02125badd667fe933abb4cd6e",
+      "time_index_hash": "sha256:9407498a59af2899f2b8edba8bc715f7da9960cec30ad61a22b9e72c61f18fb3"
+    }
+  },
+  "checksums": {
+    "sha256": "sha256:09da64b4873c484eb1655a124d309b92553dc0d2ef9315fd6c4aded24d3bee18"
+  }
+}
