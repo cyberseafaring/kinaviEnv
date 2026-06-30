@@ -5,7 +5,10 @@
 
 默认导出命令：
 ```bash
-python -m waterway_env.tools.world_model_export --dataset-name realenc_realais_wm --version v1
+python -m waterway_env.tools.world_model_export \
+  --protocol real-world-model-v1 \
+  --dataset-name realenc_realais_wm \
+  --version v1
 ```
 
 每个版本目录包含：
@@ -20,7 +23,10 @@ This directory stores versioned world-model transition datasets exported from `w
 
 Default export command:
 ```bash
-python -m waterway_env.tools.world_model_export --dataset-name realenc_realais_wm --version v1
+python -m waterway_env.tools.world_model_export \
+  --protocol real-world-model-v1 \
+  --dataset-name realenc_realais_wm \
+  --version v1
 ```
 
 Each dataset version directory contains:

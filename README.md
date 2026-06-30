@@ -1,218 +1,224 @@
-# KiNaviEnv
+# waterway_env
 
-**Benchmark Environment for Autonomous Ship Navigation Decision-Making**
+## 中文说明
+`waterway_env` 是本项目中可独立使用的 DRL 船舶交互环境根目录（以本目录为根）。
+当前已内置 10 区真实 ENC + 真实 AIS 的本地可运行数据（`sample_pack`），支持无数据库开箱训练。
 
-KiNaviEnv is a Gymnasium-compatible deep reinforcement learning (DRL) environment for training and evaluating autonomous ship collision avoidance policies. It is built on **real Electronic Navigational Chart (ENC)** data and **historical AIS (Automatic Identification System)** trajectories, providing a realistic and reproducible testbed for inland waterway navigation research.
+### 交互效果预览（GIF）
+1) Random 基线（`area_09`，用于与 PPO 训练交互效果对比）
 
-> The name **KiNavi** stands for **Ki**nematic **Navi**gation — reflecting the environment's focus on ship kinematics and autonomous navigation decision-making.
+![Random Area09 Training HUD](assets/gifs/random_area09_training_hud.gif)
 
----
+2) PPO（`area_11`，高密交通下的动态避碰）
 
-## Key Features
+![PPO Area11 Training HUD](assets/gifs/ppo_eval_area11_training_hud.gif)
 
-- **Real-world data**: 10 inland waterway areas with real ENC boundaries and historical AIS traffic
-- **Gymnasium interface**: Standard `gym.make("waterway-v0")` API, compatible with Stable-Baselines3 and other RL frameworks
-- **Out-of-the-box**: Built-in `sample_pack` + `training_pack` data — no database required
-- **Benchmark protocol**: Locked evaluation protocol (`real-benchmark-v1`) with fixed area splits, seed matrices, and integrity signatures for fair comparison
-- **Rich metrics**: Collision rate, CPA/TCPA, COLREG violation, comfort, goal-reaching, and more
-- **Curriculum learning**: Traffic density and encounter complexity staging
-- **Scenario replay**: Deterministic scenario playback via `scenario_id` for debugging and ablation
-- **Built-in baselines**: Random, rule-based, PPO, and SAC baselines included
+3) PPO（`area_10`，复杂河段机动与近邻目标交互）
 
----
+![PPO Area10 Training HUD](assets/gifs/ppo_eval_area10_training_hud.gif)
 
-## Demo
+4) PPO（`area_04`，多目标会遇与航道边界约束）
 
-### Random Baseline vs. PPO Agent
+![PPO Area04 Training HUD](assets/gifs/ppo_eval_area04_training_hud.gif)
 
-| Random baseline (`area_09`) | PPO (`area_11`, high-density traffic) |
-|:---:|:---:|
-| ![Random Area09](assets/gifs/random_area09_training_hud.gif) | ![PPO Area11](assets/gifs/ppo_eval_area11_training_hud.gif) |
+总结对比：
+- `random_area09`：动作随机，航迹更抖动，近遇处理不稳定。
+- `ppo_eval_area04`：在航道边界和会遇目标共存时，策略更偏“守边界+提前避让”。
+- `ppo_eval_area10`：在复杂河段中，目标跟踪与速度控制更平滑，交互连续性更好。
+- `ppo_eval_area11`：高密交通里，最近目标切换更频繁，但整体避碰决策仍保持稳定。
 
-| PPO (`area_10`, complex river segment) | PPO (`area_04`, multi-target encounters) |
-|:---:|:---:|
-| ![PPO Area10](assets/gifs/ppo_eval_area10_training_hud.gif) | ![PPO Area04](assets/gifs/ppo_eval_area04_training_hud.gif) |
-
-**Observations:**
-- `random_area09`: Random actions produce oscillatory tracks and unstable close-encounter handling (baseline).
-- `ppo_eval_area04`: Boundary-aware behavior with earlier give-way decisions in encounter-rich zones.
-- `ppo_eval_area10`: Smoother speed/heading control in complex channel geometry with continuous interactions.
-- `ppo_eval_area11`: Frequent target-switching in dense traffic while maintaining stable collision-avoidance intent.
-
----
-
-## Quick Start
-
-### Installation
-
-```bash
-git clone https://github.com/cyberseafaring/kinaviEnv.git
-cd kinaviEnv
-pip install gymnasium numpy pyproj pandas pyarrow
-```
-
-### Run a Trainability Check
+### 快速使用
+在仓库根目录执行：
 
 ```bash
 WATERWAY_BACKEND=local python -m waterway_env.tools.trainability --area-id area_09 --skip-sb3
 ```
 
-### Train a PPO Agent
+训练示例：
 
 ```bash
-WATERWAY_BACKEND=local python scripts/training/train_ppo.py \
-  --env waterway-v0 --area-id area_09 --timesteps 100000
+WATERWAY_BACKEND=local python scripts/training/train_ppo.py --env waterway-v0 --area-id area_09 --timesteps 100000
 ```
 
-### Use as a Gymnasium Environment
-
-```python
-import gymnasium as gym
-import waterway_env  # registers "waterway-v0"
-
-env = gym.make("waterway-v0")
-obs, info = env.reset(seed=42)
-
-for _ in range(1000):
-    action = env.action_space.sample()
-    obs, reward, terminated, truncated, info = env.step(action)
-    if terminated or truncated:
-        obs, info = env.reset()
-
-env.close()
-```
-
-Or use the factory for finer control:
-
-```python
-from waterway_env.api.make import make_env
-
-env = make_env("waterway-v0", backend="local", area_id="area_09")
-obs, info = env.reset(seed=42)
-```
-
----
-
-## Environment Design
-
-### Observation Space
-
-The observation is a flat `Box` vector composed of:
-
-| Group | Features | Description |
-|-------|----------|-------------|
-| **Ego** | position, heading, speed, turn rate | Own-ship kinematic state |
-| **Goal** | relative position, distance, bearing | Navigation objective |
-| **Boundary** | distances to channel edges | ENC fairway constraints |
-| **Targets** (x N) | relative position, heading, speed, CPA, TCPA, collision risk | Nearby AIS vessels (top-N by risk) |
-| **Mask** | target validity flags | Indicates which target slots are active |
-
-### Action Space
-
-Continuous `Box` action controlling heading change rate and speed change.
-
-### Reward Design
-
-Multi-objective reward combining:
-- **Goal progress** — positive reward for approaching the waypoint
-- **Collision penalty** — large negative reward for target / boundary collisions
-- **CPA / TCPA risk** — penalty scaled by proximity and closing rate
-- **COLREG compliance** — penalty for violating crossing / overtaking conventions
-- **Comfort** — penalty for aggressive heading / speed changes
-
-### Termination Conditions
-
-An episode terminates when:
-- The ego vessel reaches the goal (success)
-- A collision occurs (target, obstacle, or boundary)
-- The vessel goes out of bounds
-- Maximum steps exceeded (truncation)
-
----
-
-## Benchmark Protocol
-
-KiNaviEnv provides a standardized evaluation protocol (`real-benchmark-v1`) for fair comparison of navigation policies.
-
-### Protocol Design
-
-- **Fixed area split**: Train / validation / test areas are pre-defined
-- **Seed matrix**: Deterministic seed sequences ensure identical traffic scenarios across policies
-- **Locked configuration**: Environment parameters are frozen during evaluation — policies cannot modify the environment
-- **Integrity signatures**: Result files include SHA-256 hashes for tamper detection
-
-### Evaluation Metrics
-
-| Metric | Description |
-|--------|-------------|
-| Collision Rate | Target / obstacle / boundary collision frequency |
-| Success Rate | Goal-reaching rate |
-| Min CPA | Closest Point of Approach distribution |
-| Min TCPA | Time to CPA (positive values only) |
-| COLREG Violations | Steps violating crossing / overtaking rules |
-| Comfort Score | Heading / speed change smoothness |
-| Episode Length | Average steps to termination |
-| Total Reward | Cumulative reward distribution |
-
-### Run Benchmark Evaluation
-
-```bash
-WATERWAY_BACKEND=local python -m waterway_env.eval.evaluator \
-  --policy ppo --protocol real-benchmark-v1
-```
-
----
-
-## Built-in Baselines
-
-| Baseline | Description |
-|----------|-------------|
-| `random` | Uniform random actions (lower bound) |
-| `rule_based` | Heuristic COLREG-aware policy |
-| `sb3_ppo` | Stable-Baselines3 PPO |
-| `sb3_sac` | Stable-Baselines3 SAC |
-
----
-
-## Data
-
-All data is bundled in this repository — **no external database required**.
-
-### Data Packs
-
-| Pack | Size | Description |
-|------|------|-------------|
-| `data/sample_pack/` | ~93 MB | Lightweight pack for quick testing (10 areas) |
-| `data/training_pack/` | ~227 MB | Full training pack with extended trajectories (10 areas) |
-| `data/enc_cache/` | ~5 MB | ENC GeoJSON boundaries for rendering (10 areas) |
-| `data/world_model/` | ~8 MB | World-model transition datasets (versioned) |
-
-### Coverage Areas
-
-`area_03` `area_04` `area_07` `area_09` `area_10` `area_11` `area_12` `area_14` `area_15` `area_16`
-
-### Data Schema (per area)
-
-```
-areas/<area_id>/
-├── enc_boundary.npz       # ENC channel boundary polygons
-├── trajectories.parquet   # AIS vessel trajectories
-├── ships.parquet          # Static ship information (MMSI, type, dimensions)
-├── time_index.parquet     # Temporal index for efficient time-window queries
-└── metadata.json          # Area metadata (bounds, projection, stats)
-```
-
----
-
-## Advanced Usage
-
-### AIS Preprocessing and Constrained Interpolation
-
-Training-pack export supports an optional `AIS cleaning + EMA smoothing` pipeline (enabled by default):
+### AIS 预处理与约束插值
+- 训练包导出已支持 `AIS 清洗 + 平滑(EMA)` 流水线（默认开启，可开关）：
 
 ```bash
 python tools/export_data_pack.py --training \
-  --output data/training_pack \
+  --output waterway_env/data/training_pack \
+  --areas area_03 area_04 area_07 area_09 area_10 area_11 area_12 area_14 area_15 area_16
+```
+
+如需关闭：
+
+```bash
+python tools/export_data_pack.py --training --disable-ais-cleaning --disable-ais-smoothing
+```
+
+- 环境运行时 AIS 插值支持 `linear / constrained`（默认 `constrained`）：
+  - `ais_interpolation_method`
+  - `ais_max_turn_rate_deg_s`
+  - `ais_max_acceleration_mps2`
+
+### 课程学习与 Benchmark 评测
+- 课程学习（密度 + 遭遇复杂度分层）可通过环境参数开启：
+  - `curriculum_enabled=True`
+  - `curriculum_episodes_per_stage`
+  - `curriculum_max_stage`
+- 默认 `waterway-v0` 已切换到长航程真实数据采样：
+  - `episode_duration_s=1200`
+  - `route_min_distance_m=6000`
+  - reset 时从真实 AIS 时间范围中筛选高密度/复杂遭遇窗口
+- 评测协议支持固定 `area split + seed matrix + long-voyage env_kwargs`：
+  - 推荐协议：`real-benchmark-v1`
+  - World Model 数据集协议：`real-world-model-v1`
+  - 输出包含：`collision / CPA / TCPA / COLREG violation / comfort`
+- 数据覆盖率与长航程 smoke 可直接生成目录：
+
+```bash
+WATERWAY_BACKEND=local python -m waterway_env.tools.benchmark_catalog --route-smoke --json
+```
+
+### World Model 数据集导出（版本化）
+导出字段固定为：
+- `obs, action, reward, next_obs, done, area_id, encounter_tag`
+
+导出命令（默认本地后端）：
+
+```bash
+python -m waterway_env.tools.world_model_export \
+  --protocol real-world-model-v1 \
+  --dataset-name realenc_realais_wm \
+  --version v1
+```
+
+小规模 smoke 导出可限制协议 episode 数：
+
+```bash
+python -m waterway_env.tools.world_model_export \
+  --protocol real-world-model-v1 \
+  --protocol-episodes 10 \
+  --max-steps 64 \
+  --dataset-name realenc_realais_wm_smoke \
+  --version v1
+```
+
+输出目录：
+- `waterway_env/data/world_model/<dataset_name>_<version>/transitions.parquet`
+- `waterway_env/data/world_model/<dataset_name>_<version>/manifest.json`
+- `waterway_env/data/world_model/index.json`
+
+### CI（完整性 + 可训练性 + PPO smoke）
+仓库内置 GitHub Actions 工作流：
+- `.github/workflows/ci.yml`
+
+CI 依次执行：
+- `python -m waterway_env.tools.completeness`
+- `python -m waterway_env.tools.trainability --skip-sb3`
+- `python -m waterway_env.tools.trainability --require-sb3`（含小步 PPO）
+
+### 本地后端性能工程（流式读取）
+- `LocalBackend` 已改为按时间窗口筛选 Parquet，不再 reset 时全量载入轨迹表。
+- `TargetManager` 对本地后端默认启用 `lazy_load`，按滑动窗口拉取 AIS 轨迹并刷新缓存。
+
+### 使用数据库（可选）
+如需完整 ENC/AIS 数据库链路，启动 PostGIS 并配置 `WATERWAY_DB_*` 后，后端可切到 `db` 或 `auto`。
+数据库密码不再提供默认值，需通过环境变量 `WATERWAY_DB_PASSWORD` 注入。
+
+### 场景回放（scenario_id）
+支持通过 `scenario_id` 接入固定场景文件（`JSON`）：
+（注意：场景内 `area_id` 必须在当前后端可用数据中存在）
+
+```bash
+WATERWAY_BACKEND=local python - <<'PY'
+from waterway_env.api.make import make_env
+env = make_env("waterway-v0", backend="local", scenario_id="scenarios/real/real_area_01_overtaking_0001.json")
+obs, info = env.reset(seed=42)
+print(info["area_id"], info["scenario_id"], info["episode_start_ms"], info["episode_end_ms"])
+env.close()
+PY
+```
+
+### 目录结构（`waterway_env` 作为根目录）
+```text
+waterway_env/
+├── README.md
+├── __init__.py
+├── version.py
+├── api/
+├── backends/
+├── core/
+├── data/
+│   ├── README.md
+│   ├── sample_pack/      # 本地后端开箱即用（10区）
+│   ├── training_pack/    # 训练主数据（10区）
+│   ├── world_model/      # world-model 转移数据集（版本化导出）
+│   ├── enc_cache/        # Web离线ENC缓存（10区）
+│   ├── enc-postgis/      # 本地DB运行态目录（不建议提交）
+│   └── training_pack_area04/
+├── datasets/
+├── envs/
+├── maps/
+├── obs/
+├── rewards/
+├── termination/
+├── training/
+├── tools/
+└── web/
+```
+
+### 发布前检查
+```bash
+python -m waterway_env.tools.completeness --strict
+python -m waterway_env.tools.trainability --area-id area_09 --skip-sb3
+```
+
+## English
+`waterway_env` is the standalone DRL environment root in this repository.
+It now includes a 10-area real ENC + real AIS local-ready dataset (`sample_pack`) for out-of-the-box training without a database.
+
+### GIF Preview
+1) Random baseline (`area_09`) for comparison against PPO interaction behavior
+
+![Random Area09 Training HUD](assets/gifs/random_area09_training_hud.gif)
+
+2) PPO (`area_11`) under high-density traffic and dynamic collision avoidance
+
+![PPO Area11 Training HUD](assets/gifs/ppo_eval_area11_training_hud.gif)
+
+3) PPO (`area_10`) in a complex river segment with dense nearby interactions
+
+![PPO Area10 Training HUD](assets/gifs/ppo_eval_area10_training_hud.gif)
+
+4) PPO (`area_04`) with multi-target encounters and fairway-boundary constraints
+
+![PPO Area04 Training HUD](assets/gifs/ppo_eval_area04_training_hud.gif)
+
+Summary:
+- `random_area09`: random actions, more oscillatory track, unstable close-encounter handling (baseline behavior).
+- `ppo_eval_area04`: better boundary-aware behavior with earlier give-way decisions in encounter-rich zones.
+- `ppo_eval_area10`: smoother speed/heading control in complex channel geometry and continuous interactions.
+- `ppo_eval_area11`: frequent target-switching in dense traffic, while maintaining stable collision-avoidance intent.
+
+### Quick Start
+From repository root:
+
+```bash
+WATERWAY_BACKEND=local python -m waterway_env.tools.trainability --area-id area_09 --skip-sb3
+```
+
+Training example:
+
+```bash
+WATERWAY_BACKEND=local python scripts/training/train_ppo.py --env waterway-v0 --area-id area_09 --timesteps 100000
+```
+
+### AIS Preprocess and Constrained Interpolation
+- Training-pack export now supports an optional `AIS cleaning + EMA smoothing` pipeline (enabled by default):
+
+```bash
+python tools/export_data_pack.py --training \
+  --output waterway_env/data/training_pack \
   --areas area_03 area_04 area_07 area_09 area_10 area_11 area_12 area_14 area_15 area_16
 ```
 
@@ -222,149 +228,120 @@ Disable if needed:
 python tools/export_data_pack.py --training --disable-ais-cleaning --disable-ais-smoothing
 ```
 
-Runtime AIS interpolation supports `linear` / `constrained` (default: `constrained`):
-- `ais_interpolation_method`
-- `ais_max_turn_rate_deg_s`
-- `ais_max_acceleration_mps2`
+- Runtime AIS interpolation supports `linear / constrained` (default: `constrained`) via:
+  - `ais_interpolation_method`
+  - `ais_max_turn_rate_deg_s`
+  - `ais_max_acceleration_mps2`
 
-### Curriculum Learning
+### Curriculum and Benchmark Evaluation
+- Curriculum learning (stratified by traffic density + encounter complexity) can be enabled with:
+  - `curriculum_enabled=True`
+  - `curriculum_episodes_per_stage`
+  - `curriculum_max_stage`
+- `waterway-v0` now defaults to long-voyage real-data sampling:
+  - `episode_duration_s=1200`
+  - `route_min_distance_m=6000`
+  - reset selects high-density/complex encounter windows from the real AIS time range
+- Evaluation protocol supports fixed `area split + seed matrix + long-voyage env_kwargs`:
+  - Recommended protocol: `real-benchmark-v1`
+  - World model dataset protocol: `real-world-model-v1`
+  - Metrics include: `collision / CPA / TCPA / COLREG violation / comfort`
+- Data coverage and long-voyage smoke evidence can be cataloged with:
 
-Traffic density and encounter complexity can be staged progressively:
-
-```python
-env = make_env("waterway-v0",
-    backend="local",
-    curriculum_enabled=True,
-    curriculum_episodes_per_stage=500,
-    curriculum_max_stage=4,
-)
+```bash
+WATERWAY_BACKEND=local python -m waterway_env.tools.benchmark_catalog --route-smoke --json
 ```
 
-### Scenario Replay
+### World Model Dataset Export (Versioned)
+Exported transition fields are fixed:
+- `obs, action, reward, next_obs, done, area_id, encounter_tag`
 
-Replay specific encounter scenarios for debugging or ablation:
-
-```python
-from waterway_env.api.make import make_env
-
-env = make_env("waterway-v0",
-    backend="local",
-    scenario_id="scenarios/real/real_area_01_overtaking_0001.json",
-)
-obs, info = env.reset(seed=42)
-print(info["area_id"], info["scenario_id"])
-```
-
-### World Model Dataset Export
-
-Export versioned transition datasets for world-model training:
+Export command (local backend by default):
 
 ```bash
 python -m waterway_env.tools.world_model_export \
-  --areas area_03 area_04 area_07 area_09 area_10 area_11 area_12 area_14 area_15 area_16 \
-  --episodes-per-area 8 --max-steps 400 \
-  --dataset-name realenc_realais_wm --version v1
+  --protocol real-world-model-v1 \
+  --dataset-name realenc_realais_wm \
+  --version v1
 ```
 
-Output fields: `obs, action, reward, next_obs, done, area_id, encounter_tag`
-
-### Local Backend Performance
-
-- `LocalBackend` filters Parquet by time window — no full trajectory table load on reset
-- `TargetManager` defaults to `lazy_load` on local backend with sliding-window AIS cache refresh
-
-### With Database (Optional)
-
-If you need the full PostGIS pipeline, start PostGIS and set `WATERWAY_DB_*`, then use `db` or `auto` backend.
-The DB password must be injected via `WATERWAY_DB_PASSWORD`.
-
----
-
-## Project Structure
-
-```
-kinaviEnv/
-├── README.md
-├── __init__.py              # Gymnasium environment registration
-├── version.py               # Version management (package / env / API / protocol)
-├── api/                     # Environment factory (make_env) and API spec
-├── envs/                    # Core Gymnasium environment (WaterwayEnvV0)
-├── core/                    # Environment internals (state, step logic)
-├── obs/                     # Observation builder, normalization, target selection
-├── rewards/                 # Reward functions
-├── termination/             # Termination conditions
-├── vessels/                 # Ship dynamics, actions, collision detection
-├── ais/                     # AIS store, interpolation, target management
-├── maps/                    # ENC map loading and boundary processing
-├── backends/                # Data backends (local / DB / auto)
-├── baselines/               # Built-in baselines (random, rule-based, PPO, SAC)
-├── eval/                    # Evaluator, metrics, benchmark protocol
-├── training/                # Training utilities
-├── datasets/                # Dataset loaders
-├── scenarios/               # Scenario files for replay
-├── render/                  # Rendering (HUD, matplotlib, web)
-├── web/                     # Web-based visualization server
-├── tools/                   # CLI tools (completeness, trainability, export)
-├── assets/                  # Demo GIFs
-└── data/
-    ├── sample_pack/         # Out-of-the-box data (10 areas)
-    ├── training_pack/       # Full training data (10 areas)
-    ├── enc_cache/           # ENC GeoJSON cache (10 areas)
-    └── world_model/         # World-model transition datasets
-```
-
----
-
-## Conventions
-
-- **Heading**: 0 deg = North, clockwise
-- **Coordinates**: WGS84 <-> local plane projection (pyproj)
-- **Cache directory**: `~/.cache/waterway_env/`
-- **Reproducibility**: Same `scenario_id + seed + env_version + data_pack hash` guarantees identical episodes
-
----
-
-## CI / Quality Checks
+For a small smoke export, cap the protocol episodes:
 
 ```bash
-# Data completeness
-python -m waterway_env.tools.completeness --strict
-
-# Trainability (no SB3)
-python -m waterway_env.tools.trainability --area-id area_09 --skip-sb3
-
-# Trainability (with PPO smoke test)
-python -m waterway_env.tools.trainability --area-id area_09 --require-sb3
+python -m waterway_env.tools.world_model_export \
+  --protocol real-world-model-v1 \
+  --protocol-episodes 10 \
+  --max-steps 64 \
+  --dataset-name realenc_realais_wm_smoke \
+  --version v1
 ```
 
----
+Outputs:
+- `waterway_env/data/world_model/<dataset_name>_<version>/transitions.parquet`
+- `waterway_env/data/world_model/<dataset_name>_<version>/manifest.json`
+- `waterway_env/data/world_model/index.json`
 
-## Version
+### CI (Completeness + Trainability + PPO Smoke)
+The repository includes a GitHub Actions workflow:
+- `.github/workflows/ci.yml`
 
-| Component | Version |
-|-----------|---------|
-| Package | 0.1.0 |
-| Environment | 0.1.0 |
-| API | 1.0 |
-| Protocol | 1.0 |
+It runs:
+- `python -m waterway_env.tools.completeness`
+- `python -m waterway_env.tools.trainability --skip-sb3`
+- `python -m waterway_env.tools.trainability --require-sb3` (tiny PPO smoke)
 
----
+### Local Backend Performance (Streaming)
+- `LocalBackend` now filters Parquet by time window (no full trajectory table load on reset).
+- `TargetManager` defaults to `lazy_load` on local backend with sliding-window AIS cache refresh.
 
-## License
+### With Database (Optional)
+If you need the full PostGIS pipeline, start PostGIS and set `WATERWAY_DB_*`, then use `db` or `auto` backend.
+The DB password no longer has a hardcoded default and must be injected via `WATERWAY_DB_PASSWORD`.
 
-See [LICENSE](LICENSE) for details.
+### Scenario Playback (`scenario_id`)
+`scenario_id` can point to a scenario JSON file (or logical scenario id resolved from scenario directories):
+(note: the scenario `area_id` must exist in the active backend data)
 
----
+```bash
+WATERWAY_BACKEND=local python - <<'PY'
+from waterway_env.api.make import make_env
+env = make_env("waterway-v0", backend="local", scenario_id="scenarios/real/real_area_01_overtaking_0001.json")
+obs, info = env.reset(seed=42)
+print(info["area_id"], info["scenario_id"], info["episode_start_ms"], info["episode_end_ms"])
+env.close()
+PY
+```
 
-## Citation
+### Directory Structure (`waterway_env` as root)
+```text
+waterway_env/
+├── README.md
+├── __init__.py
+├── version.py
+├── api/
+├── backends/
+├── core/
+├── data/
+│   ├── README.md
+│   ├── sample_pack/      # local-backend ready pack (10 areas)
+│   ├── training_pack/    # primary training pack (10 areas)
+│   ├── world_model/      # versioned world-model transition datasets
+│   ├── enc_cache/        # offline ENC cache for Web (10 areas)
+│   ├── enc-postgis/      # local DB runtime state (do not commit)
+│   └── training_pack_area04/
+├── datasets/
+├── envs/
+├── maps/
+├── obs/
+├── rewards/
+├── termination/
+├── training/
+├── tools/
+└── web/
+```
 
-If you use KiNaviEnv in your research, please cite:
-
-```bibtex
-@software{kinavienv2025,
-  title     = {KiNaviEnv: A Benchmark Environment for Autonomous Ship Navigation},
-  author    = {cyberseafaring},
-  year      = {2025},
-  url       = {https://github.com/cyberseafaring/kinaviEnv},
-}
+### Pre-publish Checks
+```bash
+python -m waterway_env.tools.completeness --strict
+python -m waterway_env.tools.trainability --area-id area_09 --skip-sb3
 ```

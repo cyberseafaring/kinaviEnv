@@ -55,10 +55,16 @@ class WaterwayEnvV0(WaterwayEnvBase):
         db_name: str = "enc",
         db_user: str = "postgres",
         db_password: str | None = None,
-        episode_duration_s: float = 600.0,
+        episode_duration_s: float = 1200.0,
         ais_interpolation_method: str = "constrained",
         ais_max_turn_rate_deg_s: float = 8.0,
         ais_max_acceleration_mps2: float = 0.8,
+        benchmark_mode: str = "real_data_long_voyage",
+        episode_candidate_windows: int = 64,
+        episode_encounter_probe_top_k: int = 8,
+        route_min_distance_m: float = 6000.0,
+        route_waypoint_count: int = 7,
+        route_candidate_goals: int = 96,
         curriculum_enabled: bool = False,
         curriculum_episodes_per_stage: int = 200,
         curriculum_max_stage: int = 3,
@@ -81,6 +87,12 @@ class WaterwayEnvV0(WaterwayEnvBase):
             ais_interpolation_method: "linear" or "constrained" AIS interpolation
             ais_max_turn_rate_deg_s: Turn-rate cap used by constrained interpolation
             ais_max_acceleration_mps2: Acceleration cap used by constrained interpolation
+            benchmark_mode: Sampling preset label recorded in info for reproducibility.
+            episode_candidate_windows: Candidate AIS windows scored per random reset.
+            episode_encounter_probe_top_k: Densest windows probed for encounter geometry.
+            route_min_distance_m: Preferred minimum A-to-B route length.
+            route_waypoint_count: Number of route waypoints including start/end.
+            route_candidate_goals: Candidate far-end goals sampled per route reset.
             curriculum_enabled: Enable staged curriculum sampling for reset windows
             curriculum_episodes_per_stage: Episodes per curriculum stage
             curriculum_max_stage: Number of curriculum stages
@@ -102,6 +114,12 @@ class WaterwayEnvV0(WaterwayEnvBase):
         self.ais_interpolation_method = str(ais_interpolation_method)
         self.ais_max_turn_rate_deg_s = float(ais_max_turn_rate_deg_s)
         self.ais_max_acceleration_mps2 = float(ais_max_acceleration_mps2)
+        self.benchmark_mode = str(benchmark_mode)
+        self.episode_candidate_windows = max(24, int(episode_candidate_windows))
+        self.episode_encounter_probe_top_k = max(0, int(episode_encounter_probe_top_k))
+        self.route_min_distance_m = max(500.0, float(route_min_distance_m))
+        self.route_waypoint_count = max(4, int(route_waypoint_count))
+        self.route_candidate_goals = max(24, int(route_candidate_goals))
         self.curriculum_enabled = bool(curriculum_enabled)
         self.curriculum_episodes_per_stage = max(1, int(curriculum_episodes_per_stage))
         self.curriculum_max_stage = max(1, int(curriculum_max_stage))
@@ -142,6 +160,8 @@ class WaterwayEnvV0(WaterwayEnvBase):
         self._current_episode_duration_ms: int = self.episode_duration_ms
         self._area_info = None
         self._loaded_scenario: LoadedScenario | None = None
+        self._last_window_selection: dict[str, Any] | None = None
+        self._last_route_metadata: dict[str, Any] | None = None
         self._prev_ego_speed: float | None = None
         self._prev_ego_rot: float | None = None
         self._prev_ego_accel: float = 0.0
@@ -291,6 +311,7 @@ class WaterwayEnvV0(WaterwayEnvBase):
 
     def _resolve_episode_window(self, t_min: int, t_max: int) -> tuple[int, int]:
         """Resolve episode start/end timestamps from random sampling or scenario."""
+        self._last_window_selection = None
         if self._loaded_scenario is None:
             start = self._select_episode_start_ms(t_min, t_max)
             end = min(int(t_max), start + self.episode_duration_ms)
@@ -318,33 +339,98 @@ class WaterwayEnvV0(WaterwayEnvBase):
     def _select_episode_start_ms(self, t_min: int, t_max: int) -> int:
         """Select episode start with traffic-aware or curriculum-aware sampling."""
         if t_max - t_min <= self.episode_duration_ms:
+            self._last_window_selection = {
+                "mode": "full_range",
+                "candidate_windows": 1,
+                "unique_ships": 0,
+                "encounter_score": 0,
+                "close_pairs": 0,
+                "start_ms": int(t_min),
+            }
             return int(t_min)
 
         rng = self._rng if self._rng else np.random.default_rng()
         latest_start = int(t_max - self.episode_duration_ms)
         self._curriculum_last_selection = None
 
-        # Fast path: density-aware sampling (legacy behavior).
+        # Fast path: density- and encounter-aware sampling for real-data benchmark episodes.
         if not self.curriculum_enabled:
-            n_candidates = 24
+            n_candidates = self.episode_candidate_windows
             best_start = int(rng.integers(t_min, latest_start))
-            best_score = -1
+            density_candidates: list[dict[str, Any]] = []
 
             for _ in range(n_candidates):
                 start = int(rng.integers(t_min, latest_start))
                 end = start + self.episode_duration_ms
                 try:
                     ships = self._backend.get_ships_in_area(self.area_id, start, end)
-                    score = len(ships)
                 except Exception:
-                    score = 0
-                if score > best_score:
-                    best_score = score
-                    best_start = start
+                    ships = []
+                density_candidates.append(
+                    {
+                        "start_ms": start,
+                        "ship_count": len(ships),
+                        "ships": ships,
+                        "encounter_score": 0,
+                        "dominant_encounter": "none",
+                        "close_pairs": 0,
+                    }
+                )
+
+            if not density_candidates:
+                return int(rng.integers(t_min, latest_start))
+
+            probe_count = min(
+                self.episode_encounter_probe_top_k,
+                len(density_candidates),
+            )
+            if probe_count > 0:
+                densest = sorted(
+                    density_candidates,
+                    key=lambda c: c["ship_count"],
+                    reverse=True,
+                )[:probe_count]
+                for candidate in densest:
+                    start = int(candidate["start_ms"])
+                    encounter = self._estimate_window_encounter(
+                        start,
+                        start + self.episode_duration_ms,
+                        candidate["ships"],
+                        rng,
+                    )
+                    candidate["encounter_score"] = int(encounter["score"])
+                    candidate["dominant_encounter"] = encounter["dominant"]
+                    candidate["close_pairs"] = int(encounter["close_pairs"])
+
+            def score_window(candidate: dict[str, Any]) -> tuple[float, float, float]:
+                return (
+                    float(candidate["encounter_score"]) * 12.0
+                    + float(candidate["close_pairs"]) * 1.5
+                    + float(candidate["ship_count"]),
+                    float(candidate["ship_count"]),
+                    rng.random(),
+                )
+
+            best = max(density_candidates, key=score_window)
+            best_start = int(best["start_ms"])
+            self._last_window_selection = {
+                "mode": "traffic_encounter",
+                "candidate_windows": int(n_candidates),
+                "probed_windows": int(probe_count),
+                "unique_ships": int(best["ship_count"]),
+                "encounter_score": int(best["encounter_score"]),
+                "dominant_encounter": best["dominant_encounter"],
+                "close_pairs": int(best["close_pairs"]),
+                "start_ms": best_start,
+            }
 
             logger.info(
-                "Episode window selected with traffic-aware sampling: "
-                f"unique_ships={best_score}, start_ms={best_start}"
+                "Episode window selected with real-data benchmark sampling: "
+                "unique_ships=%s, encounter_score=%s, close_pairs=%s, start_ms=%s",
+                best["ship_count"],
+                best["encounter_score"],
+                best["close_pairs"],
+                best_start,
             )
             return best_start
 
@@ -432,6 +518,15 @@ class WaterwayEnvV0(WaterwayEnvBase):
             "ship_count": int(selected["ship_count"]),
             "encounter_score": int(selected["encounter_score"]),
             "dominant_encounter": selected["dominant_encounter"],
+            "start_ms": int(selected["start_ms"]),
+        }
+        self._last_window_selection = {
+            "mode": "curriculum",
+            "candidate_windows": int(self.curriculum_candidate_windows),
+            "unique_ships": int(selected["ship_count"]),
+            "encounter_score": int(selected["encounter_score"]),
+            "dominant_encounter": selected["dominant_encounter"],
+            "close_pairs": int(selected["close_pairs"]),
             "start_ms": int(selected["start_ms"]),
         }
         logger.info(
@@ -861,31 +956,158 @@ class WaterwayEnvV0(WaterwayEnvBase):
                 return float(px), float(py)
         return float(cx), float(cy)
 
+    def _sample_navigable_box(
+        self,
+        x_low: float,
+        x_high: float,
+        y_low: float,
+        y_high: float,
+        rng: np.random.Generator,
+        min_boundary_margin_m: float | None = None,
+        max_trials: int = 200,
+    ) -> tuple[float, float] | None:
+        """Sample a navigable point inside an arbitrary local-coordinate box."""
+        if self._waterway_map is None:
+            return None
+
+        if min_boundary_margin_m is None:
+            min_boundary_margin_m = max(40.0, float(self.config.ego.width) * 1.5)
+
+        x0, x1 = sorted((float(x_low), float(x_high)))
+        y0, y1 = sorted((float(y_low), float(y_high)))
+        best_point = None
+        best_margin = float("-inf")
+
+        for _ in range(max_trials):
+            x = float(rng.uniform(x0, x1))
+            y = float(rng.uniform(y0, y1))
+            x, y = self._snap_to_navigable(x, y)
+            p = Position(x, y)
+            if not self._waterway_map.is_navigable(p):
+                continue
+            margin = float(self._waterway_map.distance_to_boundary(p))
+            if margin > best_margin:
+                best_margin = margin
+                best_point = (x, y)
+            if margin >= min_boundary_margin_m:
+                return x, y
+
+        return best_point
+
     def _create_route(self) -> None:
-        """Create a route through the waterway."""
+        """Create a long A-to-B route through the real ENC waterway."""
         rng = self._rng if self._rng else np.random.default_rng()
 
         bbox = self._waterway_map.get_bounding_box()
+        min_x, min_y, max_x, max_y = bbox
+        width = max_x - min_x
+        height = max_y - min_y
 
-        # Create route from current position toward top of area
+        self._last_route_metadata = None
         start = self._ego_state.position
+        goal_x, goal_y = self._select_long_route_goal(start, rng)
 
-        # Goal near top of area
-        end_x = (bbox[0] + bbox[2]) / 2 + rng.uniform(-300, 300)
-        end_y = bbox[3] - (bbox[3] - bbox[1]) * 0.1  # 10% from top
-        end_x, end_y = self._snap_to_navigable(end_x, end_y)
-
-        # Create intermediate waypoints
-        n_waypoints = 4
-        waypoints = []
+        # Create intermediate waypoints with small lateral variation. The route
+        # stays anchored to far endpoints so agents must learn across a meaningful
+        # ENC/AIS slice instead of a short local maneuver.
+        n_waypoints = self.route_waypoint_count
+        waypoints: list[tuple[float, float]] = []
+        dx = goal_x - start.x
+        dy = goal_y - start.y
+        direct_distance = float(np.hypot(dx, dy))
+        lateral_x = -dy / direct_distance if direct_distance > 1e-6 else 0.0
+        lateral_y = dx / direct_distance if direct_distance > 1e-6 else 0.0
+        lateral_scale = min(0.08 * max(width, height), 350.0)
         for i in range(n_waypoints):
             t = i / (n_waypoints - 1)
-            x = start.x + t * (end_x - start.x) + rng.uniform(-50, 50)
-            y = start.y + t * (end_y - start.y)
+            x = start.x + t * dx
+            y = start.y + t * dy
+            if 0 < i < n_waypoints - 1:
+                taper = np.sin(np.pi * t)
+                lateral = float(rng.uniform(-lateral_scale, lateral_scale)) * taper
+                x += lateral * lateral_x
+                y += lateral * lateral_y
             x, y = self._snap_to_navigable(x, y)
             waypoints.append((x, y))
 
         self._route = create_route_from_waypoints(waypoints, name="episode_route")
+        self._last_route_metadata = {
+            "benchmark_mode": self.benchmark_mode,
+            "route_length_m": float(self._route.total_length),
+            "direct_distance_m": direct_distance,
+            "min_requested_distance_m": float(self.route_min_distance_m),
+            "waypoint_count": int(len(waypoints)),
+            "bbox_width_m": float(width),
+            "bbox_height_m": float(height),
+        }
+
+    def _select_long_route_goal(
+        self,
+        start: Position,
+        rng: np.random.Generator,
+    ) -> tuple[float, float]:
+        """Select a far navigable goal so A-to-B distance spans the ENC area."""
+        bbox = self._waterway_map.get_bounding_box()
+        min_x, min_y, max_x, max_y = bbox
+        width = max_x - min_x
+        height = max_y - min_y
+        x_mid = (min_x + max_x) * 0.5
+        y_mid = (min_y + max_y) * 0.5
+        band = 0.12
+
+        candidates: list[tuple[float, float, float, float]] = []
+
+        def add_candidate(point: tuple[float, float] | None) -> None:
+            if point is None:
+                return
+            x, y = point
+            distance = float(np.hypot(x - start.x, y - start.y))
+            margin = float(self._waterway_map.distance_to_boundary(Position(x, y)))
+            if distance <= 1.0:
+                return
+            candidates.append((distance + margin * 0.05, distance, x, y))
+
+        # Prefer the opposite longitudinal end of the local ENC area.
+        for _ in range(self.route_candidate_goals):
+            if height >= width:
+                if start.y <= y_mid:
+                    y0, y1 = max_y - height * band, max_y
+                else:
+                    y0, y1 = min_y, min_y + height * band
+                point = self._sample_navigable_box(min_x, max_x, y0, y1, rng, max_trials=24)
+            else:
+                if start.x <= x_mid:
+                    x0, x1 = max_x - width * band, max_x
+                else:
+                    x0, x1 = min_x, min_x + width * band
+                point = self._sample_navigable_box(x0, x1, min_y, max_y, rng, max_trials=24)
+            add_candidate(point)
+
+        if candidates:
+            long_enough = [c for c in candidates if c[1] >= self.route_min_distance_m]
+            selected = max(long_enough or candidates, key=lambda item: item[0])
+            return float(selected[2]), float(selected[3])
+
+        # Fallback to snapped far corners and side centers.
+        fallback_points = [
+            (min_x, min_y),
+            (min_x, max_y),
+            (max_x, min_y),
+            (max_x, max_y),
+            (x_mid, min_y),
+            (x_mid, max_y),
+            (min_x, y_mid),
+            (max_x, y_mid),
+        ]
+        for x, y in fallback_points:
+            sx, sy = self._snap_to_navigable(x, y)
+            add_candidate((sx, sy))
+
+        if candidates:
+            selected = max(candidates, key=lambda item: item[0])
+            return float(selected[2]), float(selected[3])
+
+        return self._snap_to_navigable(x_mid, max_y if start.y <= y_mid else min_y)
 
     def _update_targets(self) -> None:
         """Update target ships from AIS data using optimized viewport."""
@@ -1164,6 +1386,8 @@ class WaterwayEnvV0(WaterwayEnvBase):
         )
         info["episode_start_ms"] = int(self._episode_start_ms)
         info["episode_end_ms"] = int(self._episode_end_ms)
+        info["episode_duration_s"] = float(self._current_episode_duration_ms / 1000.0)
+        info["benchmark_mode"] = self.benchmark_mode
         if self._ego_state is not None:
             info["ego_pos"] = (float(self._ego_state.position.x), float(self._ego_state.position.y))
 
@@ -1193,6 +1417,9 @@ class WaterwayEnvV0(WaterwayEnvBase):
             if self._route_tracker is not None and self._route is not None:
                 remaining = self._route_tracker.get_remaining_distance(self._ego_state.position)
                 info["distance_to_goal"] = float(remaining)
+                info["route_length_m"] = float(self._route.total_length)
+                if self._last_route_metadata is not None:
+                    info["route"] = dict(self._last_route_metadata)
 
         nearest_cpa = None
         nearest_tcpa = None
@@ -1228,6 +1455,9 @@ class WaterwayEnvV0(WaterwayEnvBase):
 
         if self._curriculum_last_selection is not None:
             info["curriculum"] = dict(self._curriculum_last_selection)
+
+        if self._last_window_selection is not None:
+            info["episode_window"] = dict(self._last_window_selection)
 
         return info
 

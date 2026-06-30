@@ -38,8 +38,14 @@
 导出命令：
 ```bash
 python -m waterway_env.tools.world_model_export \
+  --protocol real-world-model-v1 \
   --dataset-name realenc_realais_wm \
   --version v1
+```
+
+数据覆盖率目录：
+```bash
+python -m waterway_env.tools.benchmark_catalog --route-smoke --json
 ```
 
 ### 发布建议
@@ -87,8 +93,14 @@ This directory stores reproducible datasets and local runtime caches.
 Export command:
 ```bash
 python -m waterway_env.tools.world_model_export \
+  --protocol real-world-model-v1 \
   --dataset-name realenc_realais_wm \
   --version v1
+```
+
+Data coverage catalog:
+```bash
+python -m waterway_env.tools.benchmark_catalog --route-smoke --json
 ```
 
 ### Publishing Guidance

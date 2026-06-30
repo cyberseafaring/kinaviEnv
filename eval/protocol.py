@@ -12,10 +12,10 @@ The protocol specifies:
 - Result file format with integrity signatures
 """
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from hashlib import sha256
-import json
 from typing import Any
 
 from waterway_env.version import api_version, env_version, protocol_version
@@ -317,6 +317,22 @@ REAL_AREA_SPLIT_V1: dict[str, list[str]] = {
     "test": ["area_15", "area_16"],
 }
 
+REAL_ALL_AREAS_V1: list[str] = (
+    REAL_AREA_SPLIT_V1["train"] + REAL_AREA_SPLIT_V1["val"] + REAL_AREA_SPLIT_V1["test"]
+)
+
+REAL_LONG_VOYAGE_ENV_KWARGS: dict[str, Any] = {
+    "episode_duration_s": 1200.0,
+    "benchmark_mode": "real_data_long_voyage",
+    "episode_candidate_windows": 64,
+    "episode_encounter_probe_top_k": 8,
+    "route_min_distance_m": 6000.0,
+    "route_waypoint_count": 7,
+    "route_candidate_goals": 96,
+    "target_sliding_window_ms": 900000,
+    "target_ttl_ms": 1500000,
+}
+
 
 # Standard evaluation protocols
 PROTOCOLS = {
@@ -352,8 +368,10 @@ PROTOCOLS = {
     # Real data standard benchmark
     "real-standard": EvalConfig(
         env_id="waterway-v0",
+        env_kwargs=dict(REAL_LONG_VOYAGE_ENV_KWARGS),
         num_episodes=100,
         base_seed=42,
+        max_episode_steps=1200,
         split="test",
         area_split=REAL_AREA_SPLIT_V1,
         area_ids=REAL_AREA_SPLIT_V1["test"],
@@ -367,8 +385,10 @@ PROTOCOLS = {
     # Real data multi-area benchmark (sequential rotation)
     "real-multiarea": EvalConfig(
         env_id="waterway-v0",
+        env_kwargs=dict(REAL_LONG_VOYAGE_ENV_KWARGS),
         num_episodes=200,
         base_seed=42,
+        max_episode_steps=1200,
         split="test",
         area_split=REAL_AREA_SPLIT_V1,
         area_ids=["area_03", "area_04", "area_07", "area_09", "area_10"],
@@ -383,16 +403,16 @@ PROTOCOLS = {
     # Real data comprehensive benchmark
     "real-full": EvalConfig(
         env_id="waterway-v0",
+        env_kwargs=dict(REAL_LONG_VOYAGE_ENV_KWARGS),
         num_episodes=500,
         base_seed=42,
+        max_episode_steps=1200,
         split="test",
         area_split=REAL_AREA_SPLIT_V1,
-        area_ids=["area_03", "area_04", "area_07", "area_09", "area_10",
-                  "area_11", "area_12", "area_14", "area_15", "area_16"],
+        area_ids=REAL_ALL_AREAS_V1,
         area_rotation="sequential",
         seed_matrix=create_seed_matrix(
-            ["area_03", "area_04", "area_07", "area_09", "area_10",
-             "area_11", "area_12", "area_14", "area_15", "area_16"],
+            REAL_ALL_AREAS_V1,
             num_episodes=500,
             base_seed=42,
             area_rotation="sequential",
@@ -401,8 +421,10 @@ PROTOCOLS = {
     # Fixed benchmark protocol for reproducible reporting (recommended).
     "real-benchmark-v1": EvalConfig(
         env_id="waterway-v0",
+        env_kwargs=dict(REAL_LONG_VOYAGE_ENV_KWARGS),
         num_episodes=200,
         base_seed=2026,
+        max_episode_steps=1200,
         split="test",
         area_split=REAL_AREA_SPLIT_V1,
         area_ids=REAL_AREA_SPLIT_V1["test"],
@@ -411,6 +433,28 @@ PROTOCOLS = {
             REAL_AREA_SPLIT_V1["test"],
             num_episodes=200,
             base_seed=2026,
+            area_rotation="sequential",
+        ),
+    ),
+    # All-area long-voyage protocol for world-model dataset generation and stress training.
+    "real-world-model-v1": EvalConfig(
+        env_id="waterway-v0",
+        env_kwargs={
+            **REAL_LONG_VOYAGE_ENV_KWARGS,
+            "benchmark_mode": "real_data_world_model_long_voyage",
+            "episode_duration_s": 1800.0,
+        },
+        num_episodes=300,
+        base_seed=20260305,
+        max_episode_steps=1800,
+        split="test",
+        area_split=REAL_AREA_SPLIT_V1,
+        area_ids=REAL_ALL_AREAS_V1,
+        area_rotation="sequential",
+        seed_matrix=create_seed_matrix(
+            REAL_ALL_AREAS_V1,
+            num_episodes=300,
+            base_seed=20260305,
             area_rotation="sequential",
         ),
     ),
@@ -441,8 +485,10 @@ def list_protocols() -> dict[str, dict[str, Any]]:
     return {
         name: {
             "env_id": config.env_id,
+            "env_kwargs": config.env_kwargs,
             "num_episodes": config.num_episodes,
             "base_seed": config.base_seed,
+            "max_episode_steps": config.max_episode_steps,
             "scenario_ids": config.scenario_ids,
             "area_ids": config.area_ids,
             "area_split": config.area_split,

@@ -32,6 +32,7 @@ import pyarrow.parquet as pq
 
 import waterway_env  # noqa: F401
 from waterway_env.datasets.packs import get_training_pack_areas
+from waterway_env.eval.protocol import EvalConfig, get_protocol
 
 DEFAULT_OUTPUT_ROOT = Path("waterway_env/data/world_model")
 SCHEMA_VERSION = "1.0.0"
@@ -86,6 +87,48 @@ def _select_encounter_tag(info: dict[str, Any]) -> str:
         if isinstance(ctag, str) and ctag:
             return ctag
     return "none"
+
+
+def _make_env_kwargs(area_id: str, env_kwargs: dict[str, Any]) -> dict[str, Any]:
+    kwargs = dict(env_kwargs)
+    kwargs.pop("area_id", None)
+    kwargs.pop("render_mode", None)
+    kwargs["area_id"] = area_id
+    kwargs["render_mode"] = None
+    return kwargs
+
+
+def _build_legacy_episode_plan(
+    areas: list[str],
+    episodes_per_area: int,
+    seed_base: int,
+) -> list[dict[str, Any]]:
+    plan: list[dict[str, Any]] = []
+    for area_idx, area_id in enumerate(areas):
+        for episode_idx in range(episodes_per_area):
+            plan.append(
+                {
+                    "episode_idx": len(plan),
+                    "seed": int(seed_base + area_idx * 10_000 + episode_idx),
+                    "area_id": area_id,
+                    "scenario_id": None,
+                }
+            )
+    return plan
+
+
+def _resolve_protocol_plan(
+    protocol: EvalConfig,
+    areas: list[str] | None,
+    max_episodes: int | None,
+) -> list[dict[str, Any]]:
+    plan = protocol.get_episode_plan()
+    if areas:
+        allowed = set(areas)
+        plan = [row for row in plan if row.get("area_id") in allowed]
+    if max_episodes is not None:
+        plan = plan[: max(1, int(max_episodes))]
+    return plan
 
 
 def _build_table(
@@ -149,9 +192,13 @@ def export_world_model_dataset(
     seed_base: int,
     backend: str = "local",
     overwrite: bool = False,
+    env_kwargs: dict[str, Any] | None = None,
+    episode_plan: list[dict[str, Any]] | None = None,
+    protocol_name: str | None = None,
+    protocol_hash: str | None = None,
 ) -> Path:
     """Export a versioned world-model transition dataset."""
-    if not areas:
+    if not areas and not episode_plan:
         raise ValueError("No areas selected for world-model export.")
 
     output_root.mkdir(parents=True, exist_ok=True)
@@ -175,40 +222,60 @@ def export_world_model_dataset(
     episodes_generated = 0
     max_observation_dim = 0
     max_action_dim = 0
+    env_kwargs = dict(env_kwargs or {})
+    plan = episode_plan or _build_legacy_episode_plan(
+        areas=areas,
+        episodes_per_area=episodes_per_area,
+        seed_base=seed_base,
+    )
+    if not plan:
+        raise ValueError("World-model export episode plan is empty.")
 
     with _temporary_env_var("WATERWAY_BACKEND", backend):
-        for area_idx, area_id in enumerate(areas):
-            env = gym.make("waterway-v0", area_id=area_id, render_mode=None)
-            try:
-                for episode_idx in range(episodes_per_area):
-                    seed = int(seed_base + area_idx * 10_000 + episode_idx)
-                    obs, _ = env.reset(seed=seed)
-                    obs_vec = np.asarray(obs, dtype=np.float32).reshape(-1)
-                    max_observation_dim = max(max_observation_dim, int(obs_vec.shape[0]))
+        env_cache: dict[str, gym.Env] = {}
+        try:
+            for row in plan:
+                area_id = str(row.get("area_id") or areas[0])
+                if area_id not in env_cache:
+                    env_cache[area_id] = gym.make(
+                        "waterway-v0",
+                        **_make_env_kwargs(area_id, env_kwargs),
+                    )
+                env = env_cache[area_id]
+                seed = int(row.get("seed", seed_base + episodes_generated))
+                scenario_id = row.get("scenario_id")
+                reset_options: dict[str, Any] = {"area_id": area_id}
+                if scenario_id is not None:
+                    reset_options["scenario_id"] = scenario_id
 
-                    for _ in range(max_steps):
-                        action = env.action_space.sample()
-                        action_vec = _normalize_action(action)
-                        max_action_dim = max(max_action_dim, len(action_vec))
+                obs, _ = env.reset(seed=seed, options=reset_options)
+                obs_vec = np.asarray(obs, dtype=np.float32).reshape(-1)
+                max_observation_dim = max(max_observation_dim, int(obs_vec.shape[0]))
 
-                        next_obs, reward, terminated, truncated, info = env.step(action)
-                        next_vec = np.asarray(next_obs, dtype=np.float32).reshape(-1)
-                        done = bool(terminated or truncated)
+                for _ in range(max_steps):
+                    action = env.action_space.sample()
+                    action_vec = _normalize_action(action)
+                    max_action_dim = max(max_action_dim, len(action_vec))
 
-                        obs_rows.append(obs_vec.tolist())
-                        action_rows.append(action_vec)
-                        reward_rows.append(float(reward))
-                        next_obs_rows.append(next_vec.tolist())
-                        done_rows.append(done)
-                        area_rows.append(str(area_id))
-                        encounter_rows.append(_select_encounter_tag(info))
+                    next_obs, reward, terminated, truncated, info = env.step(action)
+                    next_vec = np.asarray(next_obs, dtype=np.float32).reshape(-1)
+                    done = bool(terminated or truncated)
 
-                        obs_vec = next_vec
-                        if done:
-                            break
+                    obs_rows.append(obs_vec.tolist())
+                    action_rows.append(action_vec)
+                    reward_rows.append(float(reward))
+                    next_obs_rows.append(next_vec.tolist())
+                    done_rows.append(done)
+                    area_rows.append(str(area_id))
+                    encounter_rows.append(_select_encounter_tag(info))
 
-                    episodes_generated += 1
-            finally:
+                    obs_vec = next_vec
+                    if done:
+                        break
+
+                episodes_generated += 1
+        finally:
+            for env in env_cache.values():
                 env.close()
 
     if not reward_rows:
@@ -238,6 +305,11 @@ def export_world_model_dataset(
         "created_at": created_at,
         "backend": backend,
         "areas": [str(a) for a in areas],
+        "protocol_name": protocol_name,
+        "protocol_hash": protocol_hash,
+        "env_kwargs": env_kwargs,
+        "episode_plan_len": int(len(plan)),
+        "episode_plan_preview": plan[: min(10, len(plan))],
         "episodes_per_area": int(episodes_per_area),
         "max_steps_per_episode": int(max_steps),
         "seed_base": int(seed_base),
@@ -274,6 +346,8 @@ def export_world_model_dataset(
         "created_at": created_at,
         "transitions": int(len(reward_rows)),
         "areas": [str(a) for a in areas],
+        "protocol_name": protocol_name,
+        "protocol_hash": protocol_hash,
         "sha256": transitions_hash,
     }
     index_payload["datasets"] = [
@@ -319,19 +393,31 @@ def parse_args() -> argparse.Namespace:
         "--areas",
         nargs="+",
         default=None,
-        help="Area IDs. Default: all areas in training_pack.",
+        help="Area IDs. Default: all areas in training_pack, or protocol plan areas with --protocol.",
+    )
+    parser.add_argument(
+        "--protocol",
+        type=str,
+        default=None,
+        help="Optional EvalConfig protocol name, e.g. real-world-model-v1.",
+    )
+    parser.add_argument(
+        "--protocol-episodes",
+        type=int,
+        default=None,
+        help="Optional cap on protocol episodes for smoke exports.",
     )
     parser.add_argument(
         "--episodes-per-area",
         type=int,
         default=8,
-        help="Episodes generated per area.",
+        help="Episodes generated per area when --protocol is not used.",
     )
     parser.add_argument(
         "--max-steps",
         type=int,
-        default=400,
-        help="Max transitions per episode.",
+        default=None,
+        help="Max transitions per episode. Default: protocol max_episode_steps, else 400.",
     )
     parser.add_argument(
         "--seed-base",
@@ -357,9 +443,36 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
-    areas = list(args.areas) if args.areas else get_training_pack_areas()
+    protocol_config: EvalConfig | None = None
+    protocol_name: str | None = None
+    protocol_hash: str | None = None
+    env_kwargs: dict[str, Any] = {}
+    episode_plan: list[dict[str, Any]] | None = None
+
+    areas = list(args.areas) if args.areas else None
+    if args.protocol:
+        protocol_name = str(args.protocol)
+        protocol_config = get_protocol(protocol_name)
+        protocol_hash = protocol_config.get_hash()
+        env_kwargs = dict(protocol_config.env_kwargs)
+        episode_plan = _resolve_protocol_plan(
+            protocol=protocol_config,
+            areas=areas,
+            max_episodes=args.protocol_episodes,
+        )
+        areas = sorted({str(row["area_id"]) for row in episode_plan if row.get("area_id")})
+    else:
+        areas = areas or get_training_pack_areas()
+
     if not areas:
         raise SystemExit("No areas available. Ensure training_pack is present.")
+
+    if args.max_steps is not None:
+        max_steps = max(1, int(args.max_steps))
+    elif protocol_config is not None and protocol_config.max_episode_steps is not None:
+        max_steps = max(1, int(protocol_config.max_episode_steps))
+    else:
+        max_steps = 400
 
     dataset_dir = export_world_model_dataset(
         output_root=args.output_root,
@@ -367,10 +480,14 @@ def main() -> int:
         version=str(args.version or _default_version()),
         areas=areas,
         episodes_per_area=max(1, int(args.episodes_per_area)),
-        max_steps=max(1, int(args.max_steps)),
+        max_steps=max_steps,
         seed_base=int(args.seed_base),
         backend=str(args.backend),
         overwrite=bool(args.overwrite),
+        env_kwargs=env_kwargs,
+        episode_plan=episode_plan,
+        protocol_name=protocol_name,
+        protocol_hash=protocol_hash,
     )
 
     print(f"World-model dataset exported: {dataset_dir}")
