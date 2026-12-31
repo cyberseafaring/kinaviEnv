@@ -41,3 +41,40 @@ python -m waterway_env.tools.world_model_export --asof --areas area_15 \
 ## 分区来源
 
 两个内置包 manifest 的原始分区为 7/2/1，评测协议 REAL_AREA_SPLIT_V1 为 6/2/2。区域 12 从训练转为验证，区域 15 从验证转为测试。使用 benchmark_catalog --json 检查 split 与 protocol_split_v1。基准比较以协议为准，不修改原始包。区域互斥不能保证船舶标识或日期互斥。total_unique_ships 是各区计数之和，跨区去重需另算。
+
+## 批量离散操纵回放
+
+`waterway_env.enc_replay.ReplayBatch` 提供独立的 NumPy 研究接口。既有 Gymnasium 版本与历史分数不变。回合长 180 s，每 10 s 接收一个离散指令。局部 x 轴指向初航向，y 轴向右舷。动作 0–2 保持初速，3–5 指令为初速的 60%，各组对应初航向偏置 −25°、0°、25°。默认每步消除 45% 速差和航向差。几何运动模型仅供研究。
+
+数据包用 NumPy 数组字典或 `load_pack(path)` 读取的 npz，禁用 pickle。N 为场景数，M 为至少 2 的目标容量。以下示例可直接运行，不需要原始业务数据。
+
+```python
+import numpy as np
+from waterway_env.enc_replay import ReplayBatch
+from waterway_env.tools.enc_replay_pack import align_track
+
+t = np.arange(0, 181, 10)
+vel = np.tile([0., 2.], (len(t), 1))
+track, ok = align_track(t, np.column_stack((0*t+400, 2*t-160)), vel)
+tr = np.zeros((1, 19, 2, 7), dtype='f')
+tr[0, :, 0] = track
+tr[0, :, 1, 6] = 999
+mask = np.zeros((1, 18, 2), dtype=bool)
+mask[0, :, 0] = ok
+pack = dict(tr=tr, supported=mask, speed=np.array([5.], 'f'),
+            grid=np.full((1,161,181), 250, 'uint8'), index=np.array([0]))
+sim = ReplayBatch(pack, mode='pair')
+obs = sim.reset([0])
+for _ in range(sim.horizon):
+    live = sim.alive.copy()
+    obs, reward, done = sim.step(np.array([1]))
+    if done.all():
+        break
+print(sim.steps, sim.dmin, sim.success)
+```
+
+- `tr[N,19,M,7]` 按时间顺序存后验位置两列、截至当时的外推位置两列、末报速度两列、报告年龄一列。单位 m、m/s、s。对每艘船按时间去重，使用同一米制坐标系，节乘 1852/3600，转入本船初始坐标系。调用 `align_track` 时传入相对起点的秒数与两组二维向量。报告间隔超过 90 s 或步长 10 s 内位移超过 150 m 的线段不计分。填充使用年龄 999、无效线段。无掩码时所有线段都计分，此时填充位置必须置远。
+- `supported[N,18,M]` 是可选的布尔评分掩码。时效控制观测，评分独立读取回放位置和掩码。每段按相对线性运动求最近点。缺失区间没有距离信息，分析时另报可用比例。无有效距离时 dmin 为无穷，不能据此判定实际安全。
+- `grid[N,161,181]` 表示距排除区的米数。每格 10 m，原点行列为 80、20。按投影后的 M_COVR 有效覆盖扣除无覆盖区、LNDARE 与已知 DRVAL2 不大于零的 DEPARE 即可生成布尔掩码。可用 `chart_margin` 转换，需额外安装 SciPy。FAIRWY 可用于分层。图幅边缘计入约束，不提供吃水或潮汐校核。
+- `speed[N]` 为正的初速，`index[N]` 为场景编号。每步奖励按前进量、横向偏差、转向、全名单最近距和岸距计算。小于 60 m 或岸距小于 20 m 终止。达标还需前进至少 80%、横偏不超过 100 m、全程可评分间距至少 150 m。阈值均为研究参数。
+- `near/cpa/closest` 分别按现距、恒速最近会遇距离和多操纵预计间距选两船。`pair/fleet` 按指令提供两时段的接近程度，分别使用选中两船或全部可见目标。`sorted/identity/early/late/merged/nochart` 用于消融。`set` 返回公共 12 维与每船 7 维含有效位的特征，其他模式总长 24。策略只应读取观测。结束行的后续奖励为零，训练时按步前 alive 排除已结束行。
