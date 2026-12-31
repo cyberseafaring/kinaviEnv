@@ -78,3 +78,34 @@ print(sim.steps, sim.dmin, sim.success)
 - `grid[N,161,181]` 表示距排除区的米数。每格 10 m，原点行列为 80、20。按投影后的 M_COVR 有效覆盖扣除无覆盖区、LNDARE 与已知 DRVAL2 不大于零的 DEPARE 即可生成布尔掩码。可用 `chart_margin` 转换，需额外安装 SciPy。FAIRWY 可用于分层。图幅边缘计入约束，不提供吃水或潮汐校核。
 - `speed[N]` 为正的初速，`index[N]` 为场景编号。每步奖励按前进量、横向偏差、转向、全名单最近距和岸距计算。小于 60 m 或岸距小于 20 m 终止。达标还需前进至少 80%、横偏不超过 100 m、全程可评分间距至少 150 m。阈值均为研究参数。
 - `near/cpa/closest` 分别按现距、恒速最近会遇距离和多操纵预计间距选两船。`pair/fleet` 按指令提供两时段的接近程度，分别使用选中两船或全部可见目标。`sorted/identity/early/late/merged/nochart` 用于消融。`set` 返回公共 12 维与每船 7 维含有效位的特征，其他模式总长 24。策略只应读取观测。结束行的后续奖励为零，训练时按步前 alive 排除已结束行。
+
+## 三自由度批量回放
+
+独立研究接口，原有 Gym 环境不变。从包含 waterway_env 的目录构建本地 C++17 动态库。运行仅需 NumPy 与该库。只加载自己编译的可信文件。
+
+```sh
+c++ -O3 -std=c++17 -fPIC -shared waterway_env/vessels/mmg/kernel.cpp -o kernel.so
+python3 -m pytest -q waterway_env/tests/test_mmg_batch.py
+```
+
+```python
+from waterway_env.mmg_batch import ReplayBatch, load_kernel, load_pack
+sim = ReplayBatch(load_pack('pack.npz'), 'hull', kind=2, kernel=load_kernel('kernel.so'))
+obs = sim.reset([0])
+for _ in range(18):
+    obs, reward, done = sim.step([1])
+    if done[0]:
+        break
+print(sim.success, sim.dmin, sim.progress)
+```
+
+见测试中的最小合成输入。按场景索引取行，单位为米、秒、弧度，沿初始航向为 x，右舷为 y，数组按 C 顺序存储。每行一艘本船，目标槽在 19 帧内对齐。严禁在步进中改变输入数组形状或内存布局。
+
+- vessel[N,4] 给定初速、长、宽和吃水。仅用于接近训练范围的常规单桨船舶研究（初速 3–6.8 m/s，长 45–150 m）。
+- tr[N,19,M,10] 为 float32，依次为评分位置 x、y，仅据当前或较早报告外推的位置 x、y 和速度 vx、vy，报告年龄，往下一帧是否可评分，船长与船宽。缺报槽年龄置 999，可评分置 0，其他位置填有限值。年龄超过 30 s 不参与观测。须在数据准备时阻断未来信息，评分位置可插值。中心参考点、静止目标朝向及缺报会影响间距。
+- grid[N,161,181] 为 uint8，索引 [y,x]，原点 [80,20]，10 m 一格，到图域外或障碍的近似距离截到 250 m。输入方负责图幅覆盖和水陆判定。
+- 动作 0–2 依次为相对初航向 −25、0、25 度，转速为配平值。3–5 同航向，转速为配平值的 60%。执行 10 s，按 1 s 积分。批次内部失败行吸收。达标要求 180 s 末前进不少于初速直航的 80%，横移绝对值不超过 100 m，船体近似净距至少 60 m，图域余量至少 10 m。远距计算有截断，500 表示无更小值。
+- kind=0 固定交通，1 本船影响他船，2 加入邻船响应相对原始交通的增量，3 将两类响应加倍后限幅。每步同步更新。反馈幅度采用研究样本的分船长 30 s 运动变化分位数，方向与触发为假设。背景船不解 MMG。
+- 观测前 12 项为本船和时间，后 6 项为各动作预测岸距，末 12 项默认按两个时间窗和动作排列。state/cpa 改为两船相对状态。mmg/center 使用中心距，hull/shared 使用船体净距，lag/lagged 用 0.45 一阶近似，instant/linear 用瞬时近似。planning=True 另生成 features，字段以 kernel.cpp 为准。
+
+动力学按 [Yasukawa 与 Yoshimura (2015)](https://doi.org/10.1007/s00773-014-0293-y) 的 KVLCC2 系数作尺度迁移，含舵速约束和转速滞后。未按每船辨识，未含风流、浅水或船间水动力。仿真度量不能用于实际驾驶、搁浅判断或认定规则符合性。原始海图、AIS 和训练权重未附。

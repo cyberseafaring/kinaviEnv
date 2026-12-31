@@ -1,0 +1,83 @@
+"""Synthetic-only checks. A C++17 compiler is required to run these tests."""
+from pathlib import Path
+import shutil
+import subprocess
+
+import numpy as np
+import pytest
+
+from waterway_env.mmg_batch import MODES, ReplayBatch, load_kernel
+
+
+@pytest.fixture(scope='module')
+def kernel(tmp_path_factory):
+    if not shutil.which('c++'):
+        pytest.skip('no native compiler')
+    so = tmp_path_factory.mktemp('mmg') / 'kernel.so'
+    source = Path(__file__).parents[1] / 'vessels/mmg/kernel.cpp'
+    subprocess.run(['c++', '-std=c++17', '-O2', '-shared', '-fPIC',
+                    str(source), '-o', str(so)], check=True)
+    return load_kernel(so)
+
+
+def data():
+    tr = np.zeros((1, 19, 2, 10), 'f')
+    tr[..., 6] = 999
+    tr[..., 8:] = [60, 12]
+    return dict(tr=tr, vessel=np.array([[5, 90, 14, 4]], 'f'),
+                grid=np.full((1, 161, 181), 250, 'uint8'))
+
+
+@pytest.mark.parametrize('mode', MODES)
+def test_causality_and_straight_trim(kernel, mode):
+    p = data()
+    e = ReplayBatch(p, mode, kernel=kernel)
+    x = e.reset([0])
+    p['tr'][..., :2] += 10
+    p['tr'][:, 1:, :, 2:6] += 100
+    np.testing.assert_array_equal(e.reset([0]), x)
+    for _ in range(18):
+        e.step([1])
+    assert e.x[0] == pytest.approx(900)
+    assert e.y[0] == pytest.approx(0)
+    with pytest.raises(RuntimeError):
+        e.step([1])
+
+
+def test_hidden_contact_and_absorbing_failure(kernel):
+    p = data()
+    p['tr'][0, 0, 0, 7] = 1
+    p['tr'][0, :2, 0, :2] = [[25, -70], [25, 70]]
+    e = ReplayBatch(p, kernel=kernel)
+    e.reset([0])
+    _, _, done = e.step([1])
+    assert e.close[0] and done[0] and e.dmin[0] < 0
+    assert e.step([1])[1][0] == 0 and e.steps[0] == 1
+
+
+def test_coupling_and_batch_isolation(kernel):
+    p = data()
+    r = p['tr'][0]
+    r[:, :, 6] = 0
+    r[:, 0, 2:6] = [210, 25, -1.5, 0]
+    r[:, 1, 2:6] = [65, -20, 2, 0]
+    e = ReplayBatch(p, kernel=kernel)
+    e.reset([0, 0])
+    for _ in range(4):
+        e.step([0, 2])
+    assert e.y[0] < 0 < e.y[1]
+    assert e.stats[:, 5].sum() > 0
+    assert np.linalg.norm(e.shift[0] - e.shift[1]) > 0
+    assert not p['tr'][..., :2].any()
+    e.reset([0])
+    assert not e.shift.any()
+
+
+def test_input_contract(kernel):
+    p = data()
+    with pytest.raises(ValueError):
+        ReplayBatch({**p, 'tr': p['tr'].astype(float)}, kernel=kernel)
+    e = ReplayBatch(p, kernel=kernel)
+    e.reset([0])
+    with pytest.raises(ValueError):
+        e.step([-1])
