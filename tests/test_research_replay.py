@@ -76,3 +76,12 @@ def test_episode_boundaries(tmp_path):
     assert [(e["start_row"], e["stop_row"]) for e in meta["episodes"]] == [(0, 1), (1, 2)]
     assert all(sum([e["terminated"], e["truncated"], e["collector_cut"]]) >= 1
                for e in meta["episodes"])
+
+
+def test_split_discrepancies_in_bundled_packs():
+    from waterway_env.tools.benchmark_catalog import build_catalog
+
+    catalog = build_catalog()
+    for pack in catalog["packs"].values():
+        assert pack["split_differences_v1"] == ["area_12", "area_15"]
+    assert catalog["protocols"]["real-benchmark-v1"]["area_split"]["test"] == ["area_15", "area_16"]

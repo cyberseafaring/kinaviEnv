@@ -15,7 +15,7 @@ from waterway_env.datasets.packs import (
     get_training_pack_dir,
     get_training_pack_manifest,
 )
-from waterway_env.eval.protocol import PROTOCOLS
+from waterway_env.eval.protocol import PROTOCOLS, REAL_AREA_SPLIT_V1
 
 
 def _repo_root() -> Path:
@@ -46,6 +46,7 @@ def _summarize_pack(pack_dir: Path, manifest: dict[str, Any] | None) -> dict[str
 
     areas = manifest.get("areas", {})
     split_counts = Counter(str(meta.get("split", "unknown")) for meta in areas.values())
+    assignments = {area: split for split, ids in REAL_AREA_SPLIT_V1.items() for area in ids}
     area_summaries = []
     total_records = 0
     total_ships = 0
@@ -75,6 +76,7 @@ def _summarize_pack(pack_dir: Path, manifest: dict[str, Any] | None) -> dict[str
             {
                 "area_id": area_id,
                 "split": meta.get("split", "unknown"),
+                "protocol_split_v1": assignments.get(area_id),
                 "ais_records": records,
                 "unique_ships": ships,
                 "time_buckets": buckets,
@@ -104,6 +106,8 @@ def _summarize_pack(pack_dir: Path, manifest: dict[str, Any] | None) -> dict[str
         "total_time_buckets": total_buckets,
         "total_time_span_days": total_span_days,
         "split_counts": dict(sorted(split_counts.items())),
+        "split_differences_v1": [r["area_id"] for r in area_summaries
+                                 if r["split"] != r["protocol_split_v1"]],
         "area_summaries": area_summaries,
     }
 
@@ -130,6 +134,7 @@ def _summarize_protocols() -> dict[str, Any]:
             "max_episode_steps": config.max_episode_steps,
             "area_ids": config.area_ids,
             "area_rotation": config.area_rotation,
+            "area_split": config.area_split,
             "seed_matrix_len": len(config.seed_matrix or []),
             "benchmark_mode": env_kwargs.get("benchmark_mode"),
             "episode_duration_s": env_kwargs.get("episode_duration_s"),
@@ -229,8 +234,11 @@ def _print_text(catalog: dict[str, Any]) -> None:
     sample = catalog["packs"]["sample_pack"]
     raw = catalog["raw_sources"]
     print("WaterwayEnv real-data benchmark catalog")
-    print(f"- training_pack: {training['area_count']} areas, {training['total_ais_records']} AIS records, {training['total_unique_ships']} ships")
-    print(f"- sample_pack: {sample['area_count']} areas, {sample['total_ais_records']} AIS records, {sample['total_unique_ships']} ships")
+    print(f"- training_pack: {training['area_count']} areas, {training['total_ais_records']} AIS records, {training['total_unique_ships']} summed area-level ship counts")
+    print(f"- sample_pack: {sample['area_count']} areas, {sample['total_ais_records']} AIS records, {sample['total_unique_ships']} summed area-level ship counts")
+    for name, pack in catalog["packs"].items():
+        if pack.get("split_differences_v1"):
+            print(f"- {name}: pack vs REAL_AREA_SPLIT_V1 differs for {pack['split_differences_v1']}")
     print(f"- raw AIS: {raw['ais']['file_count']} files, {raw['ais']['total_size_mb']} MB")
     print(f"- raw ENC: {raw['enc']['file_count']} cells, {raw['enc']['total_size_mb']} MB")
     print("- recommended DRL protocol: real-benchmark-v1")

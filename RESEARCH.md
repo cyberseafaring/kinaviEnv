@@ -37,3 +37,7 @@ python -m waterway_env.tools.world_model_export --asof --areas area_15 \
 ```
 
 保留原七列转移表。1.1 版 manifest 的 episodes 给出左闭右开行区间、种子、起始毫秒、步长、终止与采集截断。按完整回合划分序列，在 stop_row 前停止，即使末行 done 为假。采样器逐回合设定动作空间种子，默认均匀随机动作。分区和时间划分应先于窗口构造。目标船固定历史回放，不能据此识别对本船操纵的真实响应。
+
+## 分区来源
+
+两个内置包 manifest 的原始分区为 7/2/1，评测协议 REAL_AREA_SPLIT_V1 为 6/2/2。区域 12 从训练转为验证，区域 15 从验证转为测试。使用 benchmark_catalog --json 检查 split 与 protocol_split_v1。基准比较以协议为准，不修改原始包。区域互斥不能保证船舶标识或日期互斥。total_unique_ships 是各区计数之和，跨区去重需另算。
