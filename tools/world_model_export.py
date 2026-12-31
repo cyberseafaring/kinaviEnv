@@ -35,7 +35,7 @@ from waterway_env.datasets.packs import get_training_pack_areas
 from waterway_env.eval.protocol import EvalConfig, get_protocol
 
 DEFAULT_OUTPUT_ROOT = Path("waterway_env/data/world_model")
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 
 @contextmanager
@@ -198,6 +198,8 @@ def export_world_model_dataset(
     protocol_hash: str | None = None,
 ) -> Path:
     """Export a versioned world-model transition dataset."""
+    if max_steps <= 0:
+        raise ValueError("max_steps must be positive")
     if not areas and not episode_plan:
         raise ValueError("No areas selected for world-model export.")
 
@@ -219,6 +221,7 @@ def export_world_model_dataset(
     area_rows: list[str] = []
     encounter_rows: list[str] = []
 
+    episodes = []
     episodes_generated = 0
     max_observation_dim = 0
     max_action_dim = 0
@@ -248,7 +251,9 @@ def export_world_model_dataset(
                 if scenario_id is not None:
                     reset_options["scenario_id"] = scenario_id
 
-                obs, _ = env.reset(seed=seed, options=reset_options)
+                obs, initial = env.reset(seed=seed, options=reset_options)
+                env.action_space.seed(seed)
+                start_row = len(reward_rows)
                 obs_vec = np.asarray(obs, dtype=np.float32).reshape(-1)
                 max_observation_dim = max(max_observation_dim, int(obs_vec.shape[0]))
 
@@ -273,6 +278,13 @@ def export_world_model_dataset(
                     if done:
                         break
 
+                episodes.append(dict(
+                    episode_id=episodes_generated, area_id=area_id, seed=seed,
+                    scenario_id=scenario_id, start_row=start_row, stop_row=len(reward_rows),
+                    start_ms=initial["episode_start_ms"], dt_s=env.unwrapped.dt,
+                    terminated=bool(terminated), truncated=bool(truncated),
+                    collector_cut=not done, reason=info.get("termination_reason"),
+                ))
                 episodes_generated += 1
         finally:
             for env in env_cache.values():
@@ -309,6 +321,8 @@ def export_world_model_dataset(
         "protocol_hash": protocol_hash,
         "env_kwargs": env_kwargs,
         "episode_plan_len": int(len(plan)),
+        "episodes": episodes,
+        "behavior": "uniform_action_space_seeded_per_episode",
         "episode_plan_preview": plan[: min(10, len(plan))],
         "episodes_per_area": int(episodes_per_area),
         "max_steps_per_episode": int(max_steps),
@@ -432,6 +446,8 @@ def parse_args() -> argparse.Namespace:
         choices=["local", "auto", "db"],
         help="Backend used during rollout generation.",
     )
+    parser.add_argument("--asof", action="store_true",
+                        help="Use aligned past-only AIS with ENC land checks outside locked v1.")
     parser.add_argument(
         "--overwrite",
         action="store_true",
@@ -463,6 +479,10 @@ def main() -> int:
         areas = sorted({str(row["area_id"]) for row in episode_plan if row.get("area_id")})
     else:
         areas = areas or get_training_pack_areas()
+    if args.asof:
+        if args.protocol:
+            raise SystemExit("Do not change replay semantics under a locked protocol.")
+        env_kwargs["replay_mode"] = "asof"
 
     if not areas:
         raise SystemExit("No areas available. Ensure training_pack is present.")

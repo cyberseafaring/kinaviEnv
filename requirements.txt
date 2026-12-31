@@ -1,0 +1,8 @@
+gymnasium>=0.29
+numpy>=1.24
+pyproj>=3.4
+shapely>=2.0
+matplotlib>=3.7
+pyarrow>=12
+Pillow>=9
+scipy>=1.10

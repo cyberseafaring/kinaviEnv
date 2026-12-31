@@ -1,5 +1,7 @@
 # waterway_env/data
 
+[研究模式与序列边界 / Replay and episode boundaries](../RESEARCH.md) · Export schema 1.1 adds manifest.episodes without changing the seven transition columns.
+
 ## 中文说明
 本目录保存可复现实验数据与本地运行缓存。
 
@@ -7,7 +9,7 @@
 - `sample_pack/`：本地后端直接可用的数据包（开箱即用，无需 DB，和 `training_pack` 同 schema）。
 - `training_pack/`：DRL 训练主数据包（轨迹/船舶静态信息/时间索引）。
 - `world_model/`：world-model 训练转移数据集导出目录（版本化）。
-- `enc_cache/`：Web 离线渲染用 ENC GeoJSON 缓存。
+- `enc_cache/`：Web 渲染与研究模式陆地、航道检查用 ENC GeoJSON 缓存。
 - `enc-postgis/`：本地 PostGIS 持久化目录（运行态产物，不建议上传）。
 - `training_pack_area04/`：局部调试导出目录（可选）。
 

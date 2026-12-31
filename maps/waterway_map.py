@@ -29,6 +29,7 @@ class WaterwayMap:
     boundary: np.ndarray  # Nx2 array of boundary vertices (local coords)
     projector: Projector
     name: str = ""
+    chart: object | None = None
 
     @classmethod
     def from_wgs84_polygon(
@@ -61,6 +62,10 @@ class WaterwayMap:
         Returns:
             True if position is inside the navigable boundary
         """
+        if self.chart:
+            context = self.chart.describe((position.x, position.y))
+            if context["on_land"] or not context["in_extent"]:
+                return False
         return point_in_polygon(position.x, position.y, self.boundary)
 
     def distance_to_boundary(self, position: Position) -> float:
@@ -74,6 +79,10 @@ class WaterwayMap:
         """
         dist = distance_point_to_polygon_boundary(position.x, position.y, self.boundary)
         # Convention: positive inside, negative outside
+        if self.chart:
+            context = self.chart.describe((position.x, position.y))
+            margin = context["land_distance_m"]
+            return min(-dist, -margin if context["on_land"] else margin)
         return -dist
 
     def get_boundary_points(self) -> np.ndarray:

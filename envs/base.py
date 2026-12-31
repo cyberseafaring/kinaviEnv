@@ -269,12 +269,15 @@ class WaterwayEnvBase(gym.Env, ABC):
         # Apply action to ego ship
         self._apply_action(action)
 
-        # Update targets (e.g., advance AIS playback)
-        self._update_targets()
-
-        # Advance time
+        # Keep historical v0 timing reproducible. In as-of mode both
+        # vessels must refer to the post-action timestamp.
+        aligned = getattr(self, "replay_mode", "legacy") == "asof"
+        if not aligned:
+            self._update_targets()
         self._current_step += 1
         self._current_time += self.dt
+        if aligned:
+            self._update_targets()
 
         # Record trajectory
         if self._ego_state:

@@ -70,6 +70,8 @@ class WaterwayEnvV0(WaterwayEnvBase):
         curriculum_max_stage: int = 3,
         curriculum_candidate_windows: int = 30,
         curriculum_probe_window_ms: int = 120000,
+        replay_mode: str = "legacy",
+        target_selection: str = "nearest",
         target_lazy_load: bool | None = None,
         target_sliding_window_ms: int = 300000,
         target_ttl_ms: int = 600000,
@@ -107,6 +109,15 @@ class WaterwayEnvV0(WaterwayEnvBase):
         if config is None:
             config = get_default_config()
 
+        if replay_mode not in ("legacy", "asof"):
+            raise ValueError("replay_mode must be legacy or asof")
+        if target_selection not in ("nearest", "coverage", "closest"):
+            raise ValueError("target_selection must be nearest, coverage or closest")
+        if replay_mode == "legacy" and target_selection != "nearest":
+            raise ValueError("maneuver selection requires replay_mode='asof'")
+        self.replay_mode = replay_mode
+        self.target_selection = target_selection
+        self._chart = None
         self.area_id = area_id or "area_09"  # Default to area with most data
         self.scenario_id = scenario_id
         self.episode_duration_s = episode_duration_s
@@ -232,12 +243,22 @@ class WaterwayEnvV0(WaterwayEnvBase):
             boundary_local = np.array([
                 self._projector.to_local(lon, lat) for lon, lat in boundary_wgs84
             ])
-            self._init_distance_field(boundary_local)
+            if self.replay_mode == "legacy":
+                self._init_distance_field(boundary_local)
         else:
             # Create simple rectangular boundary from area bounds
             self._waterway_map = self._create_simple_boundary()
             # Initialize distance field with simple boundary
-            self._init_distance_field(self._waterway_map.boundary)
+            if self.replay_mode == "legacy":
+                self._init_distance_field(self._waterway_map.boundary)
+
+        if self.replay_mode == "asof":
+            from ..maps.chart_context import ChartContext
+
+            self._chart = ChartContext(self.area_id, self._projector)
+            self._waterway_map.chart = self._chart
+            # A cached outer-boundary field cannot represent interior land.
+            self._distance_field = None
 
         # Resolve episode time window.
         t_min, t_max = self._backend.get_time_range(self.area_id)
@@ -272,6 +293,7 @@ class WaterwayEnvV0(WaterwayEnvBase):
             max_range=self.config.observation.max_distance,
             allowed_mmsi=allowed_mmsi,
             lazy_load=lazy_load_targets,
+            keep_singletons=self.replay_mode == "asof",
             sliding_window_ms=self.target_sliding_window_ms,
             ttl_ms=self.target_ttl_ms,
             interpolation_method=self.ais_interpolation_method,
@@ -297,6 +319,13 @@ class WaterwayEnvV0(WaterwayEnvBase):
 
         # Initialize ego ship
         self._init_ego_ship()
+        if self._chart and not self._waterway_map.is_navigable(self._ego_state.position):
+            if self._loaded_scenario is not None:
+                raise ValueError("Scenario starts outside the chart water mask")
+            x, y = self._sample_navigable_position(0., 1.)
+            self._ego_state.position = Position(x, y)
+            if not self._waterway_map.is_navigable(self._ego_state.position):
+                raise ValueError("Cannot find a valid water start")
 
         # Create route
         self._create_route()
@@ -806,9 +835,11 @@ class WaterwayEnvV0(WaterwayEnvBase):
         if self._target_manager is None or self._waterway_map is None:
             return None
 
-        # Look slightly after episode start for denser traffic candidates.
-        probe_time_ms = self._episode_start_ms + min(180_000, self._current_episode_duration_ms // 3)
-        traffic_states = self._target_manager.get_all_ships_at_time(probe_time_ms)
+        if self._chart:
+            traffic_states = [t.state for t in self._target_manager.asof(self._episode_start_ms)]
+        else:
+            probe_time_ms = self._episode_start_ms + min(180_000, self._current_episode_duration_ms // 3)
+            traffic_states = self._target_manager.get_all_ships_at_time(probe_time_ms)
         if not traffic_states:
             return None
 
@@ -825,8 +856,9 @@ class WaterwayEnvV0(WaterwayEnvBase):
             fx, fy = np.sin(h), np.cos(h)  # nautical forward vector
             rx, ry = np.cos(h), -np.sin(h)  # starboard unit vector
 
-            x = float(getattr(ship, "x", 0.0) - follow_dist * fx + lateral * rx)
-            y = float(getattr(ship, "y", 0.0) - follow_dist * fy + lateral * ry)
+            pos = ship.position if self._chart else ship
+            x = float(pos.x - follow_dist * fx + lateral * rx)
+            y = float(pos.y - follow_dist * fy + lateral * ry)
             x, y = self._snap_to_navigable(x, y)
 
             p = Position(x, y)
@@ -1030,6 +1062,22 @@ class WaterwayEnvV0(WaterwayEnvBase):
             x, y = self._snap_to_navigable(x, y)
             waypoints.append((x, y))
 
+        if self._chart and not self._chart.admissible(np.array([waypoints]))[0]:
+            # Reject segments across islands, including crossings between waypoints.
+            angles = np.deg2rad(np.arange(0, 360, 5))
+            unit = np.stack([np.sin(angles), np.cos(angles)], axis=1)
+            origin = np.array([start.x, start.y])
+            for length in np.geomspace(direct_distance, 25., 24):
+                ends = origin + length * unit
+                rays = np.stack([np.broadcast_to(origin, ends.shape), ends], axis=1)
+                clear = self._chart.admissible(rays)
+                if clear.any():
+                    end = ends[clear][np.argmax(unit[clear] @ np.array([dx, dy]))]
+                    waypoints = [tuple(pt) for pt in np.linspace(origin, end, n_waypoints)]
+                    direct_distance = float(length)
+                    break
+            else:
+                raise ValueError("No land-clear local route at this start")
         self._route = create_route_from_waypoints(waypoints, name="episode_route")
         self._last_route_metadata = {
             "benchmark_mode": self.benchmark_mode,
@@ -1115,6 +1163,20 @@ class WaterwayEnvV0(WaterwayEnvBase):
             return
 
         current_time_ms = self._episode_start_ms + int(self._current_time * 1000)
+
+        if self._chart:
+            from ..ais.coverage import choose_targets
+
+            ego = self._ego_state
+            radius = self.config.observation.max_distance
+            k = self.config.observation.top_k_targets
+            visible = [t for t in self._target_manager.asof(current_time_ms)
+                       if t.position.distance_to(ego.position) <= radius]
+            visible.sort(key=lambda t: (t.position.distance_to(ego.position), t.mmsi))
+            self._all_render_targets = visible
+            self._targets = (visible[:k] if self.target_selection == "nearest" else
+                             choose_targets(ego, visible, self._chart, k, self.target_selection))
+            return
 
         # Get all trajectories from target manager
         all_trajectories = self._target_manager.get_all_trajectories()
@@ -1339,6 +1401,14 @@ class WaterwayEnvV0(WaterwayEnvBase):
         """Check for episode termination."""
         term_config = self.config.termination
 
+        if self._chart and self._ego_state:
+            pos = self._ego_state.position
+            if any(pos.distance_to(t.position) < term_config.collision_distance
+                   for t in self._all_render_targets):
+                return True, False, "collision"
+            if not self._waterway_map.is_navigable(pos):
+                return True, False, "boundary_violation"
+
         # Time window bound (applies to both random and scenario episodes).
         current_time_ms = self._episode_start_ms + int(self._current_time * 1000)
         if self._episode_end_ms > self._episode_start_ms and current_time_ms >= self._episode_end_ms:
@@ -1380,6 +1450,13 @@ class WaterwayEnvV0(WaterwayEnvBase):
             reward_terms=reward_terms,
             termination_reason=termination_reason,
         )
+        info["replay_mode"] = self.replay_mode
+        if self._chart and self._ego_state:
+            pos = self._ego_state.position
+            info["chart"] = self._chart.describe((pos.x, pos.y))
+            info["ais_time_ms"] = self._episode_start_ms + int(self._current_time * 1000)
+            info["target_selection"] = self.target_selection
+            info["observed_targets"] = len(self._targets)
         info["area_id"] = self.area_id
         info["scenario_id"] = (
             self._loaded_scenario.scenario_id if self._loaded_scenario is not None else self.scenario_id
@@ -1405,10 +1482,11 @@ class WaterwayEnvV0(WaterwayEnvBase):
 
             info["min_boundary_distance"] = dist_to_boundary
 
-            if self._targets:
+            pool = self._all_render_targets if self._chart else self._targets
+            if pool:
                 min_target_distance = min(
                     self._ego_state.position.distance_to(t.position)
-                    for t in self._targets
+                    for t in pool
                 )
                 info["min_target_distance"] = float(min_target_distance)
             else:

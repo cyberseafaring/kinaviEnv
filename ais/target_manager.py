@@ -60,6 +60,7 @@ class TargetManager:
         interpolation_method: str = "constrained",
         interpolation_max_turn_rate_deg_s: float = 8.0,
         interpolation_max_acceleration_mps2: float = 0.8,
+        keep_singletons: bool = False,
     ):
         """Initialize target manager.
 
@@ -80,6 +81,7 @@ class TargetManager:
             interpolation_max_turn_rate_deg_s: Turn-rate cap for constrained interpolation
             interpolation_max_acceleration_mps2: Acceleration cap for constrained interpolation
         """
+        self.keep_singletons = keep_singletons
         self.backend = backend
         self.area_id = area_id
         self.projector = projector
@@ -145,7 +147,7 @@ class TargetManager:
         )
         grouped = self._group_records_by_mmsi(records)
         for mmsi, ship_records in grouped.items():
-            if len(ship_records) < 2:
+            if len(ship_records) < 2 and not self.keep_singletons:
                 continue
             self._trajectories[mmsi] = ShipTrajectory(
                 mmsi=mmsi,
@@ -211,7 +213,7 @@ class TargetManager:
         # - Existing ship: refresh records for current window
         new_count = 0
         for mmsi, ship_records in grouped.items():
-            if len(ship_records) < 2:
+            if len(ship_records) < 2 and not self.keep_singletons:
                 continue
             existing = self._trajectories.get(mmsi)
             if existing is None:
@@ -396,6 +398,21 @@ class TargetManager:
         self._active_targets = [t for t, _ in targets[: self.max_targets]]
 
         return self._active_targets
+
+    def asof(self, now_ms: int) -> list[TargetShip]:
+        """Use only reports at or before now, including isolated reports."""
+        from .asof import asof_target
+
+        self._ensure_data_loaded(now_ms)
+        targets = []
+        for mmsi, traj in self._trajectories.items():
+            if mmsi in self._excluded_mmsi:
+                continue
+            target = asof_target(traj.records, now_ms, self.projector)
+            if target is not None:
+                traj.last_access_time_ms = now_ms
+                targets.append(target)
+        return targets
 
     def get_targets(self) -> list[TargetShip]:
         """Get current active targets."""
