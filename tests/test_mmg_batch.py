@@ -164,3 +164,29 @@ def test_visible_clearance_uses_current_estimates_only(kernel):
     tr[0, 1, 6] = 31
     np.testing.assert_equal(env.visible_clearance(), [340., np.nan])
     np.testing.assert_equal(env.dmin, [500., 500.])
+
+
+def test_report_envelope_separates_age_and_heading(kernel):
+    p = data()
+    e = ReplayBatch(p, kind=0, kernel=kernel)
+    e.reset([0, 0])
+    r = np.zeros((2, 3, 9), 'f')
+    r[0, 0] = [130, 60, 0, 0, 30, 90, 12, 0, 1]
+    r[0, 1] = [150, 80, 1, 0, 90, 70, 10, 0, 0]
+    r[0, 2] = [120, 0, 0, 0, 91, 70, 10, 1, 0]
+    z = e.report_envelope(r)
+    assert z.shape == (2, 6, 3, 6)
+    np.testing.assert_equal(z[1, :, :, :3], 340)
+    np.testing.assert_equal(z[0, :, 2, :3], 340)
+    np.testing.assert_equal(z[0, 1, :2, 4], [90, 30])
+    assert z[0, 1, 1, 1] <= z[0, 1, 1, 0] < z[0, 1, 1, 2]
+    np.testing.assert_equal(z[0, :, 0, 0], z[0, :, 0, 2])
+    p['tr'][:, :, :, :6] = 15
+    np.testing.assert_equal(z, e.report_envelope(r))
+    e.alive[0] = False
+    assert np.isnan(e.report_envelope(r)[0]).all()
+    with pytest.raises(ValueError):
+        e.report_envelope(r[1:])
+    r[0, 0, 4] = -1
+    with pytest.raises(ValueError):
+        e.report_envelope(r)

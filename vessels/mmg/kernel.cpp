@@ -235,3 +235,51 @@ extern "C" void visible_clearance(int n,int m,int t,const int* ids,const Hull* h
         out[i]=best;
     }
 }
+
+// Independent AIS observations, expressed in the local frame at the decision time.
+// No scoring positions, hidden replay IDs or future rows are required.
+struct Report {float x,y,u,v,age,L,B,hx,hy;};
+extern "C" void report_envelope(int n,int m,int t,const int* ids,const Hull* hull,
+    const Ship* q,const Report* reports,const int* live,float* out){
+    std::vector<Report> relevant;
+    for(int i=0;i<n;i++) if(live[i]){
+        const auto &s=q[i]; const Hull h=hull[ids[i]];
+        const int end=10*(18-t);
+        relevant.clear();
+        for(int j=0;j<m;j++){
+            const auto &c=reports[i*m+j];
+            if(c.L<=0 || c.age>90) continue;
+            if(c.age<=30 && c.u*c.u+c.v*c.v>=.25) continue;
+            V p=V{c.x,c.y}-position(s), v=V{c.u,c.v}-velocity(s);
+            double eta=std::clamp(-p.dot(v)/(v.sq()+1.e-8),0.,double(end));
+            if((p+v*eta).sq()<=800*800) relevant.push_back(c);
+        }
+        for(int a=0;a<6;a++){
+            Ship ship=s;
+            auto block=out+(6*i+a)*3*6;
+            for(int k=0;k<=end;k+=5){
+                if(k) for(int l=0;l<5;l++)
+                    ship=step(ship,h,1,k<=10?angle(a):0.,k<=10?power(a):1.,false);
+                for(auto c:relevant){
+                    V v{c.u,c.v},p=V{c.x,c.y}+v*k-position(ship);
+                    if(p.sq()>700*700) continue;
+                    const bool slow=v.sq()<.25;
+                    V e{c.hx,c.hy}; const bool known=e.sq()>.5;
+                    const V dir=known && slow?e.unit():v.unit();
+                    const V own=heading(ship.h);
+                    double central=gap(p,own,h.L,h.B,dir,c.L,c.B);
+                    double lower=slow?gap(p,own,h.L,h.B,dir,c.L,c.L):central;
+                    double upper=slow?gap(p,own,h.L,h.B,dir,c.B,c.B):central;
+                    // 0 stale moving, 1 fresh slow, 2 stale slow.
+                    if(!slow && c.age<=30) continue;
+                    auto b=block+6*(slow?(c.age>30?2:1):0);
+                    b[0]=min(double(b[0]),central);
+                    if(lower<b[1]){
+                        b[1]=lower;b[3]=k;b[4]=c.age;b[5]=known;
+                    }
+                    b[2]=min(double(b[2]),upper);
+                }
+            }
+        }
+    }
+}

@@ -150,3 +150,28 @@ near_seen |= env.visible_clearance() < 60.0
 ```
 
 离线评分量 env.dmin 使用前后两端位置支持及区间内逐秒积分。它可能与当前观测给出不同结果，策略输入须与评分分离。缺报或目标过期时，观测间隙无法证明实际通行安全。
+
+### Independent AIS reports for recovery predictions
+
+Rebuild the C++17 kernel before calling `env.report_envelope(reports)`.
+Provide float rows of shape [batch, targets, 9] containing positions already
+projected to decision time, velocity, report age in seconds, length, beam,
+and an optional unit heading vector (both components zero if unavailable).
+Use SI units in the same local frame as the vessel. Zero length pads a row.
+Exclude the own ship and never pass future observations or scoring endpoints.
+
+The result has shape [batch, six actions, three target groups, six fields].
+Groups are moving targets with age (30,90], slow targets with age [0,30]
+and slow targets with age (30,90]. Slow means speed below 0.5 m/s.
+The first three fields are minimum nominal, outer-disk and inner-disk
+clearances over one command then recovery. The moving group uses velocity
+direction for all three. A slow ship uses reported heading when available,
+otherwise velocity direction, with the kernel's local x fallback at rest.
+The other fields give time, age and heading availability at the outer minimum.
+Gaps are capped at 340 m, inactive rows return NaN. A zero time is also a
+possible real minimum. The current-relative-velocity filter uses an 800 m
+closest approach cutoff; prediction samples every 5 seconds including now.
+This query never accesses replay rows or alters the simulation. Its inputs
+are independent dead-reckoned tracks without feedback offsets. The two disks
+bracket the nominal capsule for the sampled poses, not positioning error,
+unobserved traffic or future maneuvers. The estimates are for research only.

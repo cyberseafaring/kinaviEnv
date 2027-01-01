@@ -164,3 +164,34 @@ class ReplayBatch:
         gap = np.full(self.n, np.nan, dtype=np.float64)
         lib.visible_clearance(*self.args(live), gap.ctypes.data)
         return gap
+
+    def report_envelope(self, reports, *, kernel=None):
+        """Recovery clearances from separate current reports in the local frame.
+
+        Input [batch, targets, 9]: x, y (extrapolated to now), vx, vy, age,
+        length, beam, heading-x, heading-y. Set unknown headings to (0,0)
+        and padding length to zero. SI units. Do not pass scoring endpoints.
+        Output [batch,6,3,6]: moving aged 30-90 s, slow current, slow aged;
+        nominal / outer disk / inner disk gaps, time, age and heading availability
+        at the outer-disk minimum. Gaps capped at 340 m. Not a safety bound.
+        """
+        if not hasattr(self, "i") or not 0 <= self.i < 18:
+            raise RuntimeError("reset required")
+        rows = np.ascontiguousarray(reports, dtype=np.float32)
+        if rows.ndim != 3 or rows.shape[0] != self.n or rows.shape[2] != 9:
+            raise ValueError("expected [batch, targets, 9]")
+        if (not np.isfinite(rows).all() or (rows[..., 4:7] < 0).any()
+                or (rows[..., 5] < rows[..., 6]).any()
+                or ((rows[..., 5] > 0) & (rows[..., 6] <= 0)).any()):
+            raise ValueError("invalid dimensions, age or nonfinite report")
+        lib = self.lib if kernel is None else kernel
+        lib.report_envelope.argtypes = [I,I,I,P,P,P,P,P,P]
+        lib.report_envelope.restype = None
+        live = self.alive.astype('i')
+        result = np.zeros((self.n, 6, 3, 6), 'f')
+        result[..., :3] = 340.
+        lib.report_envelope(self.n, rows.shape[1], self.i, self.ids.ctypes.data,
+                            self.hull.ctypes.data, self.q.ctypes.data, rows.ctypes.data,
+                            live.ctypes.data, result.ctypes.data)
+        result[~self.alive] = np.nan
+        return result
