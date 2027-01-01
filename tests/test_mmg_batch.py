@@ -111,3 +111,34 @@ def test_branch_futures_and_hidden_reference(kernel):
     r[0, 0, 7] = 1
     with pytest.raises(ValueError):
         ReplayBatch(p, kind=4, kernel=kernel)
+
+
+def test_recovery_and_fork(kernel):
+    p=data()
+    r=p['tr'][0]
+    r[:,0,6]=1001
+    r[:,1,6]=0
+    r[:,1,2:6]=[390,22,-2,0]
+    e=ReplayBatch(p, kind=4, kernel=kernel)
+    e.reset([0])
+    x=e.recovery()
+    assert x.shape==(1,6,10) and x[0,1,5]>0
+    np.testing.assert_allclose(x[0,1,2],1,atol=1e-6)
+    r[1:,:,2:6]=0
+    r[:,0,2]=800
+    np.testing.assert_array_equal(e.recovery(),x)
+    e.step([0])
+    z=e.fork([0,0])
+    z.step([2,0])
+    assert e.i==1 and z.i==2
+    assert not np.shares_memory(e.shift,z.shift)
+    assert not np.shares_memory(e.q,z.q)
+    assert z.h[0]!=z.h[1]
+    e.step([2])
+    np.testing.assert_array_equal(z.q[0],e.q[0])
+    np.testing.assert_array_equal(z.stats[0],e.stats[0])
+    np.testing.assert_array_equal(z.shift[0],e.shift[0])
+    with pytest.raises(ValueError):
+        e.fork([-1])
+    e.reset([0,0])
+    assert e.fork([1]).progress[0]==0

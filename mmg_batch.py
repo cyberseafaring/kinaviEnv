@@ -54,6 +54,7 @@ class ReplayBatch:
         self.alive=np.ones(n,bool);self.ret=np.zeros(n);self.steps=np.zeros(n,int)
         self.close,self.bank,self.success=np.zeros((3,n),bool)
         self.dmin=self.stats[:,0]
+        self.progress=np.zeros(n)
         return self.observe()
     def args(self,live):
         return (self.n,self.m,self.i,*[x.ctypes.data for x in (self.ids,self.hull,self.tr,self.grid,self.q,self.shift)],live.ctypes.data)
@@ -105,3 +106,44 @@ class ReplayBatch:
         output = np.zeros((self.n, 6, 3, 8), dtype='f')
         self.lib.preview(*self.args(live), int(held), output.ctypes.data)
         return output
+
+    def recovery(self, *, kernel=None):
+        """Forecast one command then heading/rpm recovery. Does not advance time.
+
+        [batch,6,10] = gap, chart margin, progress, y, heading, time to minimum
+        gap, relative y and target vx, vy, report age there. Uses only current
+        visible contacts. Gap 400 and time 0 mark the absence of a closer target.
+        An optional compatible kernel allows separate prediction and execution.
+        """
+        if not hasattr(self, 'i') or not 0 <= self.i < 18:
+            raise RuntimeError('reset required')
+        lib = self.lib if kernel is None else kernel
+        lib.recovery.argtypes = [I,I,I,P,P,P,P,P,P,P,P]
+        lib.recovery.restype = None
+        live = self.alive.astype('i')
+        output = np.zeros((self.n, 6, 10), dtype='f')
+        lib.recovery(*self.args(live), output.ctypes.data)
+        return output
+
+    def fork(self, rows):
+        """Copy selected episode prefixes, including controller and traffic state.
+
+        Static records are shared. Use repeated rows for matched interventions.
+        Observations are recomputed at the next step.
+        """
+        from copy import copy
+        ix = np.asarray(rows)
+        if (not hasattr(self, "n") or ix.ndim != 1 or not ix.size or ix.dtype.kind not in 'iu'
+                or ix.min() < 0 or ix.max() >= self.n or self.i >= 18):
+            raise ValueError('expected valid episode rows before horizon')
+        z = copy(self)
+        z.ids = self.ids[ix].copy()
+        z.n = len(ix)
+        for name in ('ref','q','shift','alive','ret','steps','stats','bank','close','success'):
+            setattr(z, name, getattr(self, name)[ix].copy())
+        z.x,z.y,z.h,z.v = z.q.T[:4]
+        z.dmin = z.stats[:,0]
+        for name in ('features','prior','progress'):
+            if hasattr(self, name) and getattr(self, name) is not None:
+                setattr(z, name, getattr(self, name)[ix].copy())
+        return z
