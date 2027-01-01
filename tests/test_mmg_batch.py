@@ -81,3 +81,33 @@ def test_input_contract(kernel):
     e.reset([0])
     with pytest.raises(ValueError):
         e.step([-1])
+
+
+def test_branch_futures_and_hidden_reference(kernel):
+    p = data()
+    with pytest.raises(ValueError):
+        ReplayBatch(p, kind=4, kernel=kernel)
+    r = p['tr'][0]
+    r[:, 0, 6] = 1001
+    r[:, 0, 2] = 50 * np.arange(19)
+    r[:, 0, 4] = 5
+    r[:, 1, 6] = 0
+    r[:, 1, 2:6] = [350, -55, -3, 0]
+    e = ReplayBatch(p, kind=4, kernel=kernel)
+    obs = e.reset([0])
+    c = e.continuations()
+    assert c.shape == (1, 6, 3, 8)
+    assert c[0, 0, 0, 5] > c[0, 0, 2, 5]
+    np.testing.assert_allclose(c[0, 1, :, 4], 1, atol=1e-6)
+    np.testing.assert_allclose(e.continuations(True)[0, :, 0], e.continuations(True)[0, :, 2])
+    e.step([1])
+    np.testing.assert_allclose(e.shift, 0, atol=1e-12)
+    r[:, 0, 3] = 100
+    r[1:, 1, 2:6] = 0
+    np.testing.assert_array_equal(e.reset([0]), obs)
+    np.testing.assert_array_equal(e.continuations(), c)
+    e.step([1])
+    assert np.linalg.norm(e.shift) > 0
+    r[0, 0, 7] = 1
+    with pytest.raises(ValueError):
+        ReplayBatch(p, kind=4, kernel=kernel)

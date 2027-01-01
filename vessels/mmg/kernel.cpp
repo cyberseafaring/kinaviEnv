@@ -90,6 +90,7 @@ void respond(const std::vector<Contact>& obs,Contact own,Shift* off,int m,int ki
         stat.shift=max(stat.shift,std::sqrt(off[i].off.sq()));
     }
 }
+#include "interaction.cpp"
 extern "C" void execute(int n,int m,int time,const int* ids,const Hull* hull,const Row* tr,const unsigned char* maps,
                          Ship* q,Shift* shifts,const int* act,const int* live,int kind,Out* stats){
     std::vector<Contact> obs;
@@ -98,7 +99,8 @@ extern "C" void execute(int n,int m,int time,const int* ids,const Hull* hull,con
         auto *off=shifts+i*m;auto *r=tr+(j*19+time)*m;auto *g=maps+j*161*181;
         visible(obs,r,off,m);st.na+=obs.size();
         std::vector<Shift> old(off,off+m);
-        respond(obs,ego(s,h),off,m,kind,st);
+        if(kind>=4)fitted_response(obs,ego(s,h),off,m,kind,st,*r);
+        else respond(obs,ego(s,h),off,m,kind,st);
         Ship path[11];path[0]=s;V dirs[11];dirs[0]=heading(s.h);
         for(int z=1;z<=10;z++){
             auto last=s;s=step(s,h,1,angle(a),power(a),false);path[z]=s;dirs[z]=heading(s.h);
@@ -213,3 +215,5 @@ extern "C" void observe(int n,int m,int t,const int* ids,const Hull* hull,const 
         }
     }
 }
+
+#include "preview.cpp"

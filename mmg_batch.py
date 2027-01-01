@@ -22,7 +22,7 @@ class ReplayBatch:
     """180 s synchronous batch. Supply an explicitly compiled local kernel and numeric pack."""
     def __init__(self,pack,mode='hull',kind=2,scale=1.,planning=False,*,kernel):
         self.lib=kernel
-        if kind not in range(4) or not 0 < scale <= 5:
+        if kind not in range(7) or not 0 < scale <= 5:
             raise ValueError('invalid feedback mode or rudder slew rate')
         shape=pack['vessel'].shape
         if len(shape)!=2 or shape[1]!=4 or not shape[0] or not np.isfinite(pack['vessel']).all() or np.any(pack['vessel']<=0):
@@ -38,6 +38,8 @@ class ReplayBatch:
         self.m=self.tr.shape[2];n=len(self.hull)
         if not (self.tr.shape==(n,19,self.m,10) and self.tr.flags.c_contiguous and self.tr.dtype==np.float32 and self.m>=1 and np.isfinite(self.tr).all()):
             raise ValueError('invalid contiguous float32 tracks')
+        if kind>=4 and (not np.isin(self.tr[:,:,0,6],[1001,1002]).all() or self.tr[:,:,0,7].any()):
+            raise ValueError('fitted response requires a hidden, unscored reference in slot zero')
         if not (self.grid.shape==(n,161,181) and self.grid.flags.c_contiguous and self.grid.dtype==np.uint8):
             raise ValueError("invalid contiguous uint8 grid")
     def reset(self,ids):
@@ -87,3 +89,19 @@ class ReplayBatch:
         self.alive=act&~fail&(self.i<18)
         if not np.isfinite(self.q).all():raise ValueError('unstable motion')
         return self.observe() if self.i<18 else np.zeros((self.n,30),'f'),r,~self.alive
+
+    def continuations(self, held=False):
+        """Return [N,6,3,8] summaries for held or 20/50/80 s turn-and-release commands.
+
+        Channels: hull gaps (0-40,40-90,90-140 s), minimum chart margin, forecast
+        total progress, terminal y, local progress, terminal heading. Held mode uses 80 s.
+        Empty gap windows return 400 m. A dead row is all zeros. Use only with a new kernel.
+        """
+        if self.i >= 18:
+            raise RuntimeError('reset required')
+        self.lib.preview.argtypes = [I,I,I,P,P,P,P,P,P,P,I,P]
+        self.lib.preview.restype = None
+        live = self.alive.astype('i')
+        output = np.zeros((self.n, 6, 3, 8), dtype='f')
+        self.lib.preview(*self.args(live), int(held), output.ctypes.data)
+        return output
