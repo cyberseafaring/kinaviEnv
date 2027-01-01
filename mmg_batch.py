@@ -147,3 +147,20 @@ class ReplayBatch:
             if hasattr(self, name) and getattr(self, name) is not None:
                 setattr(z, name, getattr(self, name)[ix].copy())
         return z
+
+    def visible_clearance(self, *, kernel=None):
+        """Current observed hull gap in metres, capped at 340 m.
+
+        Returns NaN for inactive rows and 340 m for an empty visible set.
+        Uses only current estimated positions, target velocities and shifts.
+        This is distinct from the interval scoring statistic dmin.
+        """
+        if not hasattr(self, "i") or not 0 <= self.i < 18:
+            raise RuntimeError("reset required")
+        lib = self.lib if kernel is None else kernel
+        lib.visible_clearance.argtypes = [I,I,I,P,P,P,P,P,P,P,P]
+        lib.visible_clearance.restype = None
+        live = self.alive.astype("i")
+        gap = np.full(self.n, np.nan, dtype=np.float64)
+        lib.visible_clearance(*self.args(live), gap.ctypes.data)
+        return gap

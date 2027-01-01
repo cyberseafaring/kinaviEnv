@@ -142,3 +142,25 @@ def test_recovery_and_fork(kernel):
         e.fork([-1])
     e.reset([0,0])
     assert e.fork([1]).progress[0]==0
+
+
+def test_visible_clearance_uses_current_estimates_only(kernel):
+    p = data()
+    tr = p['tr'][0]
+    tr[:, 0, 6] = 1001
+    env = ReplayBatch(p, kind=4, kernel=kernel)
+    with pytest.raises(RuntimeError):
+        env.visible_clearance()
+    env.reset([0, 0])
+    np.testing.assert_equal(env.visible_clearance(), [340., 340.])
+    tr[0, 1, 2:7] = [133, 0, 1, 0, 30]
+    env.shift[1, 1, 0] = 4
+    np.testing.assert_allclose(env.visible_clearance(), [58., 62.])
+    tr[0, 1, :2] = [1200, 200]
+    tr[1:, 1, 2:7] = 0
+    tr[0, 0, 2:4] = [1, 0]
+    np.testing.assert_allclose(env.visible_clearance(), [58., 62.])
+    env.alive[1] = False
+    tr[0, 1, 6] = 31
+    np.testing.assert_equal(env.visible_clearance(), [340., np.nan])
+    np.testing.assert_equal(env.dmin, [500., 500.])

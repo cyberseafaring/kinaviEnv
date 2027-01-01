@@ -218,3 +218,20 @@ extern "C" void observe(int n,int m,int t,const int* ids,const Hull* hull,const 
 
 #include "preview.cpp"
 #include "recovery.cpp"
+
+// Instantaneous gap to visible contacts only. No historical scoring endpoints.
+// A 340 m cap keeps the result inside the exact capsule-distance range.
+extern "C" void visible_clearance(int n,int m,int t,const int* ids,const Hull* hull,
+    const Row* tr,const unsigned char*,const Ship* q,const Shift* shifts,
+    const int* live,double* out){
+    std::vector<Contact> contacts;
+    for(int i=0;i<n;i++) if(live[i]){
+        const int j=ids[i];
+        visible(contacts,tr+(j*19+t)*m,shifts+i*m,m);
+        const Contact own=ego(q[i],hull[j]);
+        double best=340.;
+        for(const auto &c:contacts)
+            best=min(best,gap(c.p-own.p,own.e,own.L,own.B,c.e,c.L,c.B));
+        out[i]=best;
+    }
+}
